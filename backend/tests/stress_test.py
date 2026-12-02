@@ -520,6 +520,9 @@ class _FrozenDT(datetime):
     @classmethod
     def now(cls, tz=None):
         return cls.FROZEN
+    @classmethod
+    def utcnow(cls):
+        return cls.FROZEN
 import ai.parser as _parser, ai.processor as _proc
 
 def frozen(when):
@@ -527,7 +530,7 @@ def frozen(when):
     _FrozenDT.FROZEN = when
     from contextlib import ExitStack
     st = ExitStack()
-    for m in (_parser, _proc, llm, mainmenu):
+    for m in (_parser, _proc, llm, mainmenu, crud):
         st.enter_context(mock.patch.object(m, "datetime", _FrozenDT))
     return st
 
@@ -824,6 +827,90 @@ def _():
     check("defaults added once per user", q("""SELECT COUNT(*) FROM categories WHERE name='Shopping'""") == [(3,)], "")
     check("old unique index dropped", not q("SELECT 1 FROM sqlite_master WHERE name='ix_categories_name'"), "")
     con.close()
+
+# ---------------------------------------------------------------- 14. budgets cover their whole current period
+@case("budget created mid-period counts earlier spending")
+def _():
+    e = "budget-period@test.com"
+    signup(e); h = login(e); c = cats_for(h)
+    def spent(budget_id):
+        st = {b["budget_id"]: b for b in client.get("/budgets/status", headers=h).json()}
+        return st[budget_id]["spent_amount"]
+    def expense(cat, amount, date):
+        r = client.post("/expenses", json={"category_id": c[cat], "amount": amount, "description": "x", "created_at": date}, headers=h)
+        assert r.status_code == 200, r.text
+    def budget(**body):
+        r = client.post("/budgets", json={"amount": 1000, **body}, headers=h)
+        assert r.status_code == 200, r.text
+        return r.json()
+
+    with frozen(datetime(2026, 12, 2, 10, 0)):   # a Wednesday
+        expense("Food", 40, "12/01/2026")            # the 1st
+        expense("Shopping", 25, "11/30/2026")        # Monday of this week, but last month
+        expense("Health", 7, "11/29/2026")           # Sunday: last week
+        expense("Health", 3, "01/05/2026")           # earlier this year
+
+        food = budget(category_id=c["Food"], period="monthly")
+        check("monthly budget starts on the 1st", food["start_date"].startswith("2026-12-01T00:00"), food["start_date"])
+        check("expense on the 1st counts for budget made on the 2nd", spent(food["budget_id"]) == 40, spent(food["budget_id"]))
+
+        overall = budget(period="monthly")
+        check("overall monthly = this month's total", spent(overall["budget_id"]) == 40, spent(overall["budget_id"]))
+
+        week = budget(period="weekly")
+        check("weekly budget starts Monday", week["start_date"].startswith("2026-11-30T00:00"), week["start_date"])
+        check("weekly counts Monday, not Sunday before", spent(week["budget_id"]) == 65, spent(week["budget_id"]))
+
+        year = budget(period="yearly")
+        check("yearly budget starts Jan 1", year["start_date"].startswith("2026-01-01T00:00"), year["start_date"])
+        check("yearly counts the whole year", spent(year["budget_id"]) == 75, spent(year["budget_id"]))
+
+        day = budget(period="daily")
+        check("daily budget starts at midnight", day["start_date"].startswith("2026-12-02T00:00"), day["start_date"])
+
+        # explicit start date: unchanged behavior, earlier spending is excluded
+        explicit = budget(category_id=c["Food"], period="monthly", start_date="12/02/2026")
+        check("explicit start_date kept", explicit["start_date"].startswith("2026-12-02T00:00"), explicit["start_date"])
+        check("explicit start_date excludes the 1st", spent(explicit["budget_id"]) == 0, spent(explicit["budget_id"]))
+
+@case("budget spent matches this month's spending")
+def _():
+    now = datetime.utcnow()
+    summary = client.get(f"/expenses/summary?month={now.month}&year={now.year}", headers=HA).json()
+    statuses = client.get("/budgets/status", headers=HA).json()
+    food = next(b for b in statuses if b["category_id"] == CATS["Food"])
+    overall = next(b for b in statuses if b["category_id"] is None)
+    check("Food budget = this month's Food spending", food["spent_amount"] == summary["by_category"].get("Food", 0),
+          f"budget {food['spent_amount']} vs summary {summary['by_category'].get('Food')}")
+    check("overall budget = this month's total", overall["spent_amount"] == summary["total_expense"],
+          f"budget {overall['spent_amount']} vs summary {summary['total_expense']}")
+
+@case("existing budgets move back to their period start")
+def _():
+    import tempfile as _tf
+    from sqlalchemy import create_engine
+    from sqlalchemy.orm import sessionmaker
+    from database.migrations import migrate_budget_start_dates
+    eng = create_engine(f"sqlite:///{os.path.join(_tf.mkdtemp(), 'budgets.db')}")
+    models.Base.metadata.create_all(eng)
+    s = sessionmaker(bind=eng)()
+    s.add(models.User(user_id=1, name="x", email="x@x", password="p"))
+    rows = [  # (period, stored start_date, expected after migration)
+        ("monthly", datetime(2026, 12, 2, 15, 37, 12), datetime(2026, 12, 1)),     # old default: creation time
+        ("weekly",  datetime(2026, 12, 2, 9, 0, 1),    datetime(2026, 11, 30)),
+        ("yearly",  datetime(2026, 6, 15, 8, 0),       datetime(2026, 1, 1)),
+        ("monthly", datetime(2026, 12, 15),            datetime(2026, 12, 15)),    # explicit MM/DD/YYYY: untouched
+    ]
+    for i, (period, start, _) in enumerate(rows, 1):
+        s.add(models.Budget(budget_id=i, user_id=1, amount=10, period=period, start_date=start))
+    s.commit(); s.close()
+    migrate_budget_start_dates(eng)
+    migrate_budget_start_dates(eng)  # second run is a no-op
+    s = sessionmaker(bind=eng)()
+    got = {b.budget_id: b.start_date for b in s.query(models.Budget).all()}
+    for i, (period, start, want) in enumerate(rows, 1):
+        check(f"migrated {period} {start}", got[i] == want, got[i])
+    s.close()
 
 # ---------------------------------------------------------------- report
 print(f"\n{PASSES} checks passed, {len(FAILS)} failed\n")

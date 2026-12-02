@@ -222,12 +222,15 @@ def create_budget(db: Session, user_id: int, category_id: int = None, amount: fl
                   start_date: datetime = None, period: str = "monthly", 
                   end_date: datetime = None, alert_threshold: float = 0.8):
     """Create a new budget"""
+    if not start_date:
+        # Start at the beginning of the current period, so earlier spending this period counts
+        start_date, _ = period_bounds(period, datetime.utcnow())
     db_budget = models.Budget(
         user_id=user_id,
         category_id=category_id,
         amount=amount,
         period=period,
-        start_date=start_date if start_date else datetime.utcnow(),
+        start_date=start_date,
         end_date=end_date,
         alert_threshold=alert_threshold,
         is_active=1
@@ -306,36 +309,25 @@ def activate_budget(db: Session, budget_id: int):
     """Activate a budget (set is_active to 1)"""
     return update_budget(db, budget_id, is_active=1)
 
+def period_bounds(period: str, at: datetime):
+    """Start and end (exclusive) of the daily/weekly/monthly/yearly period containing `at`."""
+    day = datetime(at.year, at.month, at.day)
+    if period == "daily":
+        return day, day + timedelta(days=1)
+    if period == "weekly":
+        start = day - timedelta(days=day.weekday())  # Monday
+        return start, start + timedelta(days=7)
+    if period == "yearly":
+        return datetime(at.year, 1, 1), datetime(at.year + 1, 1, 1)
+    # monthly, and the default for anything unrecognized
+    start = datetime(at.year, at.month, 1)
+    end = datetime(at.year + 1, 1, 1) if at.month == 12 else datetime(at.year, at.month + 1, 1)
+    return start, end
+
 def get_budget_period_dates(budget: models.Budget):
     """Calculate the current period start and end dates for a budget"""
-    now = datetime.utcnow()
-    
-    if budget.period == "daily":
-        start = datetime(now.year, now.month, now.day)
-        end = start.replace(hour=23, minute=59, second=59)
-    elif budget.period == "weekly":
-        # Start from Monday of current week
-        days_since_monday = now.weekday()
-        start = now - timedelta(days=days_since_monday)
-        start = start.replace(hour=0, minute=0, second=0, microsecond=0)
-        end = start + timedelta(days=7)
-    elif budget.period == "monthly":
-        start = datetime(now.year, now.month, 1)
-        if now.month == 12:
-            end = datetime(now.year + 1, 1, 1)
-        else:
-            end = datetime(now.year, now.month + 1, 1)
-    elif budget.period == "yearly":
-        start = datetime(now.year, 1, 1)
-        end = datetime(now.year + 1, 1, 1)
-    else:
-        # Default to monthly
-        start = datetime(now.year, now.month, 1)
-        if now.month == 12:
-            end = datetime(now.year + 1, 1, 1)
-        else:
-            end = datetime(now.year, now.month + 1, 1)
-    
+    start, end = period_bounds(budget.period, datetime.utcnow())
+
     # Respect budget start_date if it's later than calculated start
     if budget.start_date > start:
         start = budget.start_date

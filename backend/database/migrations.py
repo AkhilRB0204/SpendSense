@@ -1,9 +1,10 @@
 import logging
+from datetime import datetime
 from sqlalchemy import inspect, text, insert, select, distinct, union
 from sqlalchemy.engine import Engine
 
 from database import models
-from database.crud import DEFAULT_CATEGORIES
+from database.crud import DEFAULT_CATEGORIES, period_bounds
 
 """
 Startup migrations for databases created before a schema change.
@@ -18,6 +19,29 @@ logger = logging.getLogger(__name__)
 
 def run_migrations(engine: Engine) -> None:
     migrate_categories_to_per_user(engine)
+    migrate_budget_start_dates(engine)
+
+
+def migrate_budget_start_dates(engine: Engine) -> None:
+    """
+    Budgets created without a start date used to start at the moment of creation, so
+    spending earlier in that period was skipped. Move those back to their period start.
+
+    Explicit start dates are parsed from MM/DD/YYYY, so they're always midnight; a start
+    date with a time of day can only be an old creation timestamp. Once moved, a start
+    date is midnight, so this does nothing on later runs.
+    """
+    insp = inspect(engine)
+    if "budgets" not in insp.get_table_names():
+        return
+    budgets = models.Budget.__table__
+    with engine.begin() as conn:
+        rows = conn.execute(select(budgets.c.budget_id, budgets.c.period, budgets.c.start_date)).all()
+        for budget_id, period, start_date in rows:
+            if start_date is None or start_date.time() == datetime.min.time():
+                continue
+            start, _ = period_bounds(period, start_date)
+            conn.execute(budgets.update().where(budgets.c.budget_id == budget_id).values(start_date=start))
 
 
 def migrate_categories_to_per_user(engine: Engine) -> None:
