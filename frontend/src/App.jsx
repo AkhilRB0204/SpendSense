@@ -1,7 +1,7 @@
 import React, { useState, useEffect, useRef } from 'react';
 import {
   BarChart, Bar, LineChart, Line, PieChart, Pie, Cell,
-  XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer
+  XAxis, YAxis, CartesianGrid, Tooltip, Legend, ResponsiveContainer
 } from 'recharts';
 import {
   DollarSign, TrendingUp, Calendar, CreditCard, MessageCircle,
@@ -9,6 +9,7 @@ import {
   Search, ChevronLeft, ChevronRight, AlertTriangle, Bookmark, Check
 } from 'lucide-react';
 import { readError } from './services/api';
+import { formatCurrency } from './utils/format';
 
 const API_BASE = import.meta.env.VITE_API_URL || 'http://127.0.0.1:8000';
 const TEMPLATES_KEY = 'spendsense_templates';
@@ -461,8 +462,8 @@ function Dashboard({ user }) {
               className={`flex items-center gap-3 px-4 py-3 rounded-xl text-sm font-medium ${b.is_over_budget ? 'bg-red-50 border border-red-200 text-red-800' : 'bg-yellow-50 border border-yellow-200 text-yellow-800'}`}>
               <AlertTriangle className="w-5 h-5 flex-shrink-0" />
               {b.is_over_budget
-                ? `Over budget on ${b.category_name || 'Overall'}: spent $${b.spent_amount.toFixed(2)} of $${b.budget_amount.toFixed(2)}`
-                : `Approaching limit on ${b.category_name || 'Overall'}: ${b.percentage_used.toFixed(0)}% used ($${b.remaining_amount.toFixed(2)} left)`}
+                ? `Over budget on ${b.category_name || 'Overall'}: spent ${formatCurrency(b.spent_amount)} of ${formatCurrency(b.budget_amount)}`
+                : `Approaching limit on ${b.category_name || 'Overall'}: ${b.percentage_used.toFixed(0)}% used (${formatCurrency(b.remaining_amount)} left)`}
             </div>
           ))}
         </div>
@@ -490,7 +491,7 @@ function Dashboard({ user }) {
             <h3 className="text-sm font-medium opacity-90">Total Spending</h3>
             <DollarSign className="w-8 h-8 opacity-80" />
           </div>
-          <p className="text-3xl font-bold">${stats?.total_expense?.toFixed(2) || '0.00'}</p>
+          <p className="text-3xl font-bold">{formatCurrency(stats?.total_expense)}</p>
           <p className="text-sm opacity-80 mt-2">{monthLabel}</p>
         </div>
 
@@ -499,8 +500,12 @@ function Dashboard({ user }) {
             <h3 className="text-sm font-medium text-gray-600">Daily Average</h3>
             <Calendar className="w-8 h-8 text-indigo-500" />
           </div>
-          <p className="text-3xl font-bold text-gray-900">${stats?.average_per_day?.toFixed(2) || '0.00'}</p>
-          <p className="text-sm text-gray-500 mt-2">{stats?.total_days || 0} days tracked</p>
+          <p className="text-3xl font-bold text-gray-900">{formatCurrency(stats?.average_per_day)}</p>
+          <p className="text-sm text-gray-500 mt-2">
+            {stats?.is_current_month
+              ? `${stats.days_elapsed} ${stats.days_elapsed === 1 ? 'day' : 'days'} so far`
+              : `${stats?.days_elapsed || 0} days`}
+          </p>
         </div>
 
         <div className="bg-white rounded-xl p-6 shadow-lg border border-gray-100">
@@ -520,12 +525,17 @@ function Dashboard({ user }) {
           {categoryData.length > 0 ? (
             <ResponsiveContainer width="100%" height={280}>
               <PieChart>
-                <Pie data={categoryData} cx="50%" cy="50%" outerRadius={100}
-                  labelLine={false} label={({ name, value }) => `${name}: $${value.toFixed(0)}`}
-                  dataKey="value">
+                <Pie data={categoryData} cx="50%" cy="45%" outerRadius={90} dataKey="value" nameKey="name">
                   {categoryData.map((_, i) => <Cell key={i} fill={COLORS[i % COLORS.length]} />)}
                 </Pie>
-                <Tooltip formatter={v => [`$${Number(v).toFixed(2)}`, 'Spent']} />
+                <Tooltip formatter={(v, name) => [formatCurrency(v), name]} />
+                {/* Legend: name, amount and share of the month for each slice */}
+                <Legend verticalAlign="bottom" iconType="circle"
+                  formatter={(name, entry) => {
+                    const total = categoryData.reduce((sum, c) => sum + c.value, 0) || 1;
+                    const value = entry.payload.value;
+                    return `${name} — ${formatCurrency(value)} (${Math.round(value / total * 100)}%)`;
+                  }} />
               </PieChart>
             </ResponsiveContainer>
           ) : <div className="text-center text-gray-400 py-20">No expenses this month</div>}
@@ -538,8 +548,8 @@ function Dashboard({ user }) {
               <BarChart data={categoryData}>
                 <CartesianGrid strokeDasharray="3 3" />
                 <XAxis dataKey="name" tick={{ fontSize: 12 }} />
-                <YAxis tickFormatter={v => `$${v}`} tick={{ fontSize: 12 }} />
-                <Tooltip formatter={v => [`$${Number(v).toFixed(2)}`, 'Spent']} />
+                <YAxis tickFormatter={v => formatCurrency(v, { whole: true })} tick={{ fontSize: 12 }} />
+                <Tooltip formatter={v => [formatCurrency(v), 'Spent']} />
                 <Bar dataKey="value" fill="#6366f1" radius={[4, 4, 0, 0]} />
               </BarChart>
             </ResponsiveContainer>
@@ -565,8 +575,8 @@ function Dashboard({ user }) {
             <LineChart data={trendData} margin={{ top: 8, right: 24, left: 0, bottom: 4 }}>
               <CartesianGrid strokeDasharray="3 3" />
               <XAxis dataKey="label" tick={{ fontSize: 12 }} />
-              <YAxis tickFormatter={v => `$${v}`} tick={{ fontSize: 12 }} />
-              <Tooltip formatter={v => [`$${Number(v).toFixed(2)}`, 'Spending']} />
+              <YAxis tickFormatter={v => formatCurrency(v, { whole: true })} tick={{ fontSize: 12 }} />
+              <Tooltip formatter={v => [formatCurrency(v), 'Spending']} />
               <Line type="monotone" dataKey="total" stroke="#6366f1" strokeWidth={2.5}
                 dot={{ r: 4, fill: '#6366f1' }} activeDot={{ r: 6 }} />
             </LineChart>
@@ -750,7 +760,7 @@ function Expenses({ user }) {
                         </span>
                       </td>
                       <td className="px-6 py-4 whitespace-nowrap text-sm font-semibold text-gray-900">
-                        ${expense.amount.toFixed(2)}
+                        {formatCurrency(expense.amount)}
                       </td>
                       <td className="px-6 py-4 whitespace-nowrap flex items-center gap-3">
                         <button onClick={() => saveAsTemplate(expense)} title="Save as template"
@@ -919,16 +929,16 @@ function Budgets({ user }) {
               <div className="space-y-3">
                 <div className="flex justify-between text-sm">
                   <span className="text-gray-500">Spent</span>
-                  <span className="font-semibold text-gray-900">${budget.spent_amount.toFixed(2)}</span>
+                  <span className="font-semibold text-gray-900">{formatCurrency(budget.spent_amount)}</span>
                 </div>
                 <div className="flex justify-between text-sm">
                   <span className="text-gray-500">Limit</span>
-                  <span className="font-semibold text-gray-900">${budget.budget_amount.toFixed(2)}</span>
+                  <span className="font-semibold text-gray-900">{formatCurrency(budget.budget_amount)}</span>
                 </div>
                 <div className="flex justify-between text-sm">
                   <span className="text-gray-500">Remaining</span>
                   <span className={`font-semibold ${budget.remaining_amount < 0 ? 'text-red-600' : 'text-green-600'}`}>
-                    ${Math.abs(budget.remaining_amount).toFixed(2)}{budget.remaining_amount < 0 && ' over'}
+                    {formatCurrency(Math.abs(budget.remaining_amount))}{budget.remaining_amount < 0 && ' over'}
                   </span>
                 </div>
 
@@ -1044,7 +1054,7 @@ function AIDataCard({ data, categories, onExpenseCreated }) {
     return (
       <div className="mt-3 bg-white border border-indigo-200 rounded-xl p-4 space-y-2">
         <p className="text-xs font-semibold text-gray-500 uppercase tracking-wide">Add this expense?</p>
-        <p className="text-2xl font-bold text-indigo-600">${Number(data.amount).toFixed(2)}</p>
+        <p className="text-2xl font-bold text-indigo-600">{formatCurrency(data.amount)}</p>
         <p className="text-sm text-gray-700">{data.description}</p>
         {data.suggested_category && <p className="text-xs text-gray-400">Category: {data.suggested_category}</p>}
         {!cat && <p className="text-xs text-red-500">⚠ No matching category found</p>}
@@ -1068,8 +1078,8 @@ function AIDataCard({ data, categories, onExpenseCreated }) {
           <BarChart data={chartData}>
             <CartesianGrid strokeDasharray="3 3" />
             <XAxis dataKey="name" tick={{ fontSize: 10 }} />
-            <YAxis tickFormatter={v => `$${v}`} tick={{ fontSize: 10 }} />
-            <Tooltip formatter={v => [`$${Number(v).toFixed(2)}`, 'Spent']} />
+            <YAxis tickFormatter={v => formatCurrency(v, { whole: true })} tick={{ fontSize: 10 }} />
+            <Tooltip formatter={v => [formatCurrency(v), 'Spent']} />
             <Bar dataKey="value" fill="#6366f1" radius={[3, 3, 0, 0]} />
           </BarChart>
         </ResponsiveContainer>
@@ -1085,8 +1095,8 @@ function AIDataCard({ data, categories, onExpenseCreated }) {
           <LineChart data={data.trend}>
             <CartesianGrid strokeDasharray="3 3" />
             <XAxis dataKey="label" tick={{ fontSize: 10 }} />
-            <YAxis tickFormatter={v => `$${v}`} tick={{ fontSize: 10 }} />
-            <Tooltip formatter={v => [`$${Number(v).toFixed(2)}`, 'Spent']} />
+            <YAxis tickFormatter={v => formatCurrency(v, { whole: true })} tick={{ fontSize: 10 }} />
+            <Tooltip formatter={v => [formatCurrency(v), 'Spent']} />
             <Line type="monotone" dataKey="total_amount" stroke="#6366f1" strokeWidth={2} dot={{ r: 3 }} />
           </LineChart>
         </ResponsiveContainer>
@@ -1103,8 +1113,8 @@ function AIDataCard({ data, categories, onExpenseCreated }) {
         <ResponsiveContainer width="100%" height={160}>
           <BarChart data={chartData}>
             <XAxis dataKey="month" tick={{ fontSize: 10 }} />
-            <YAxis tickFormatter={v => `$${v}`} tick={{ fontSize: 10 }} />
-            <Tooltip formatter={v => [`$${Number(v).toFixed(2)}`, 'Forecast']} />
+            <YAxis tickFormatter={v => formatCurrency(v, { whole: true })} tick={{ fontSize: 10 }} />
+            <Tooltip formatter={v => [formatCurrency(v), 'Forecast']} />
             <Bar dataKey="forecast" fill="#8b5cf6" radius={[3, 3, 0, 0]} />
           </BarChart>
         </ResponsiveContainer>
@@ -1118,7 +1128,7 @@ function AIDataCard({ data, categories, onExpenseCreated }) {
       <div className="mt-3 space-y-2">
         {data.anomalies.slice(0, 5).map((a, i) => (
           <div key={i} className={`px-3 py-2 rounded-lg text-xs ${a.severity === 'high' ? 'bg-red-50 border border-red-200 text-red-800' : 'bg-yellow-50 border border-yellow-200 text-yellow-800'}`}>
-            <span className="font-semibold">${a.amount.toFixed(2)}</span> — {a.description}
+            <span className="font-semibold">{formatCurrency(a.amount)}</span> — {a.description}
             <span className="ml-1 text-gray-500">({a.deviation_percent > 0 ? '+' : ''}{a.deviation_percent}% vs avg)</span>
           </div>
         ))}
@@ -1137,11 +1147,11 @@ function AIDataCard({ data, categories, onExpenseCreated }) {
               <span className={`px-1.5 py-0.5 rounded text-xs font-medium uppercase ${s.priority === 'high' ? 'bg-red-100 text-red-700' : s.priority === 'medium' ? 'bg-yellow-100 text-yellow-700' : 'bg-green-100 text-green-700'}`}>{s.priority}</span>
             </div>
             {s.advice?.slice(0, 1).map((a, j) => <div key={j} className="text-gray-600">• {a}</div>)}
-            {s.potential_monthly_savings > 0 && <div className="text-gray-500 mt-0.5">Potential savings: ${s.potential_monthly_savings.toFixed(2)}/mo</div>}
+            {s.potential_monthly_savings > 0 && <div className="text-gray-500 mt-0.5">Potential savings: {formatCurrency(s.potential_monthly_savings)}/mo</div>}
           </div>
         ))}
         {data.total_potential_savings > 0 && (
-          <div className="text-xs font-semibold text-indigo-700 px-1">Total potential savings: ${data.total_potential_savings.toFixed(2)}/mo</div>
+          <div className="text-xs font-semibold text-indigo-700 px-1">Total potential savings: {formatCurrency(data.total_potential_savings)}/mo</div>
         )}
       </div>
     );

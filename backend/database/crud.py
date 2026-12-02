@@ -176,6 +176,17 @@ def get_monthly_expense_summary(db: Session, user_id: int, month: int, year: int
     # Total number of days in the month
     total_days = (end_date - start_date).days
 
+    # Days the average is spread over: the whole month once it's over, only the days
+    # so far (including today) while it's in progress, none for a future month
+    today = datetime.now()
+    is_current_month = start_date <= today < end_date
+    if today >= end_date:
+        days_elapsed = total_days
+    elif is_current_month:
+        days_elapsed = (today.date() - start_date.date()).days + 1
+    else:
+        days_elapsed = 0
+
     # Calculate total spent by user in the month 
     total_expense = (
         db.query(func.sum(models.Expense.amount))
@@ -184,10 +195,10 @@ def get_monthly_expense_summary(db: Session, user_id: int, month: int, year: int
         .filter(models.Expense.expense_date >= start_date)
         .filter(models.Expense.expense_date < end_date)
         .scalar()
-    ) or 0.0
+    ) or Decimal("0")
 
     # Calculate average spending per day
-    average_per_day = round(total_expense / total_days, 2) if total_days > 0 else 0.0
+    average_per_day = round(total_expense / days_elapsed, 2) if days_elapsed > 0 else Decimal("0")
 
     # Calculate spending breakdown by category
     category_data = (
@@ -212,6 +223,8 @@ def get_monthly_expense_summary(db: Session, user_id: int, month: int, year: int
         "total_expense": round(total_expense, 2),
         "average_per_day": average_per_day,
         "total_days": total_days,
+        "days_elapsed": days_elapsed,
+        "is_current_month": is_current_month,
         "start_date": start_date,
         "end_date": end_date,
         "by_category": category_breakdown

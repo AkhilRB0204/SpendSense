@@ -114,7 +114,9 @@ class ExpenseSummaryResponse(BaseModel):
     quarter: Optional[int] = None
     total_expense: float
     by_category: Dict[str, float]  # e.g., {"Food": 120.5, "Transport": 50}
-    total_days: int
+    total_days: int          # days in the month
+    days_elapsed: int        # days the average covers: all of them for a past month, so far for this one
+    is_current_month: bool
     average_per_day: float
     start_date: datetime
     end_date: datetime

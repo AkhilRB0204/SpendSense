@@ -1001,6 +1001,46 @@ def _():
     check("budget amount rounded to cents", con.execute("SELECT amount FROM budgets").fetchone()[0] == 100.0, "")
     con.close()
 
+# ---------------------------------------------------------------- 16. daily average uses days so far in the current month
+@case("monthly summary: past month vs current month")
+def _():
+    e = "summary-days@test.com"
+    signup(e); h = login(e); c = cats_for(h)
+    for amount, date in [(300, "11/10/2026"), (40, "12/01/2026"), (20, "12/02/2026"), (58, "02/14/2028")]:
+        r = client.post("/expenses", json={"category_id": c["Food"], "amount": amount, "description": "x", "created_at": date}, headers=h)
+        assert r.status_code == 200, r.text
+    def summary(month, year):
+        r = client.get(f"/expenses/summary?month={month}&year={year}", headers=h)
+        assert r.status_code == 200, r.text
+        return r.json()
+
+    with frozen(datetime(2026, 12, 2, 10, 0)):
+        cur = summary(12, 2026)
+        check("current month: 2 days so far", cur["is_current_month"] is True and cur["days_elapsed"] == 2, cur)
+        check("current month: still 31 days in the month", cur["total_days"] == 31, cur["total_days"])
+        check("current month: $60 / 2 days = $30.00", cur["total_expense"] == 60 and cur["average_per_day"] == 30.0, cur)
+
+        past = summary(11, 2026)
+        check("past month: whole month", past["is_current_month"] is False and past["days_elapsed"] == 30 == past["total_days"], past)
+        check("past month: $300 / 30 days = $10.00", past["average_per_day"] == 10.0, past["average_per_day"])
+
+        future = summary(1, 2027)
+        check("future month: no days yet, average 0", future["days_elapsed"] == 0 and future["average_per_day"] == 0, future)
+
+    with frozen(datetime(2026, 12, 1, 0, 0)):
+        first = summary(12, 2026)
+        # the month total includes the expense dated the 2nd, as every monthly total does
+        check("first day of month counts as 1 day", first["days_elapsed"] == 1 and first["average_per_day"] == 60.0, first)
+
+    with frozen(datetime(2026, 12, 31, 23, 59)):
+        last = summary(12, 2026)
+        check("last day of month: 31 days so far", last["is_current_month"] and last["days_elapsed"] == 31, last)
+        check("last day: $60 / 31 = $1.94", last["average_per_day"] == 1.94, last["average_per_day"])
+
+    with frozen(datetime(2028, 3, 5, 12, 0)):
+        leap = summary(2, 2028)
+        check("past leap February: 29 days", leap["days_elapsed"] == 29 and leap["average_per_day"] == 2.0, leap)
+
 # ---------------------------------------------------------------- report
 print(f"\n{PASSES} checks passed, {len(FAILS)} failed\n")
 for f in FAILS:
