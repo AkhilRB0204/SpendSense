@@ -1,6 +1,7 @@
-from pydantic import BaseModel, Field, field_validator
+from pydantic import BaseModel, Field, field_serializer, field_validator
 from typing import Optional, Dict, Any, Literal, List
 from datetime import datetime
+from decimal import Decimal
 from enum import Enum
 
 # This file contains the Pydantic schemas for the AI functionality of SpendSense. It defines the request and response models, time ranges, intent types, and parsed intent structures used for interpreting and handling user queries through the AI system.
@@ -29,6 +30,19 @@ class AIResponse(BaseModel):
     next_action: Optional[str] = None  # AI suggested next action
     execution_status: Optional[str] = None  # e.g., "success", "failed"
     timestamp: datetime = Field(default_factory=datetime.utcnow)
+
+    @field_serializer("data")
+    def _money_as_numbers(self, data):
+        # Database sums come back as Decimal; send them as JSON numbers, not strings
+        def plain(v):
+            if isinstance(v, Decimal):
+                return float(v)
+            if isinstance(v, dict):
+                return {k: plain(x) for k, x in v.items()}
+            if isinstance(v, (list, tuple)):
+                return [plain(x) for x in v]
+            return v
+        return plain(data)
 
 # Time range for intents
 class TimeRange(BaseModel):

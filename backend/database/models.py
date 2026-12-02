@@ -1,4 +1,4 @@
-from sqlalchemy import Column, Integer, String, Float, ForeignKey, DateTime, Index, UniqueConstraint
+from sqlalchemy import Column, Integer, String, Float, Numeric, ForeignKey, DateTime, Index, UniqueConstraint
 from sqlalchemy.orm import relationship, declarative_base
 from datetime import datetime
 
@@ -64,7 +64,7 @@ class Expense(Base):
         index=True
     )
 
-    amount = Column(Float, nullable=False)
+    amount = Column(Numeric(12, 2), nullable=False)  # exact cents, never float
     description = Column(String, nullable=True)
 
     expense_date = Column(DateTime, default=datetime.utcnow)
@@ -96,7 +96,7 @@ class Budget(Base):
         index=True
     )
 
-    amount = Column(Float, nullable=False)  # Budget limit
+    amount = Column(Numeric(12, 2), nullable=False)  # Budget limit, exact cents
     period = Column(String, nullable=False, default="monthly")  # monthly, weekly, yearly
     
     start_date = Column(DateTime, nullable=False)

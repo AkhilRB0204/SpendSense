@@ -1,6 +1,7 @@
 import logging
 from datetime import datetime
 from sqlalchemy import inspect, text, insert, select, distinct, union
+from sqlalchemy.sql import sqltypes
 from sqlalchemy.engine import Engine
 
 from database import models
@@ -20,6 +21,39 @@ logger = logging.getLogger(__name__)
 def run_migrations(engine: Engine) -> None:
     migrate_categories_to_per_user(engine)
     migrate_budget_start_dates(engine)
+    migrate_amounts_to_numeric(engine)
+
+
+def migrate_amounts_to_numeric(engine: Engine) -> None:
+    """
+    expenses.amount and budgets.amount used to be FLOAT, which stored values like 12.345
+    and let sums drift by fractions of a cent. Convert them to exact NUMERIC(12, 2).
+
+    Existing values with more than 2 decimals are rounded to the nearest cent once, here.
+    (New input with more than 2 decimals is rejected by the API instead.)
+    SQLite can't change a column's type in place, so there the values are rounded and
+    SQLAlchemy's Numeric type reads them back as Decimal.
+    """
+    insp = inspect(engine)
+    for table in ("expenses", "budgets"):
+        if table not in insp.get_table_names():
+            continue
+        col = next((c for c in insp.get_columns(table) if c["name"] == "amount"), None)
+        if col is None:
+            continue
+        with engine.begin() as conn:
+            if engine.dialect.name == "postgresql":
+                if not isinstance(col["type"], sqltypes.Float):
+                    continue  # already NUMERIC
+                rounded = conn.execute(text(
+                    f"SELECT count(*) FROM {table} WHERE amount::numeric <> round(amount::numeric, 2)")).scalar()
+                conn.execute(text(
+                    f"ALTER TABLE {table} ALTER COLUMN amount TYPE NUMERIC(12, 2) USING round(amount::numeric, 2)"))
+            else:
+                rounded = conn.execute(text(
+                    f"UPDATE {table} SET amount = round(amount, 2) WHERE amount <> round(amount, 2)")).rowcount
+            if rounded:
+                logger.warning("Rounded %d %s amount(s) to whole cents", rounded, table)
 
 
 def migrate_budget_start_dates(engine: Engine) -> None:

@@ -4,6 +4,7 @@ from datetime import datetime, timedelta
 from database import models
 from auth import hash_password, verify_password
 from typing import Dict, List
+from decimal import Decimal
 
 #  USERS 
 
@@ -358,7 +359,7 @@ def get_budget_status(db: Session, budget_id: int):
     if budget.category_id:
         query = query.filter(models.Expense.category_id == budget.category_id)
     
-    spent_amount = query.scalar() or 0.0
+    spent_amount = query.scalar() or Decimal("0")  # Decimal, like budget.amount
     
     remaining_amount = budget.amount - spent_amount
     percentage_used = (spent_amount / budget.amount * 100) if budget.amount > 0 else 0

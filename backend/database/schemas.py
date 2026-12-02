@@ -1,6 +1,25 @@
-from pydantic import BaseModel, ConfigDict, EmailStr, Field, field_validator
-from typing import Dict, List, Optional
+from pydantic import AfterValidator, BaseModel, ConfigDict, EmailStr, Field, PlainSerializer, field_validator
+from typing import Annotated, Dict, List, Optional
 from datetime import datetime, date
+from decimal import Decimal
+
+# Money is exact: Decimal in, Numeric(12, 2) in the database.
+MAX_AMOUNT = Decimal("9999999999.99")  # largest value Numeric(12, 2) holds
+
+def _to_cents(v: Decimal) -> Decimal:
+    # Reject rather than round: we never silently change an amount the user entered
+    if not v.is_finite():
+        raise ValueError("Amount must be a number")
+    if abs(v) > MAX_AMOUNT:
+        raise ValueError("Amount is too large")
+    if v != v.quantize(Decimal("0.01")):
+        raise ValueError("Amount can have at most 2 decimal places")
+    return v.quantize(Decimal("0.01"))
+
+MoneyIn = Annotated[Decimal, AfterValidator(_to_cents)]
+# Pydantic writes Decimal as a JSON string by default; the frontend expects a number.
+# A 2-decimal value converts to float without losing a cent.
+Money = Annotated[Decimal, PlainSerializer(float, return_type=float)]
 
 # User Schemas
 class UserCreate(BaseModel):
@@ -46,14 +65,14 @@ class CategoryExpenseSummary(BaseModel):
 # Expense Schemas
 class ExpenseCreate(BaseModel):
     category_id: int
-    amount: float
+    amount: MoneyIn
     description: str
     created_at: Optional[datetime] = Field(default=None, validate_default=True)
 
     @field_validator("amount")
     @classmethod
     def amount_must_be_positive(cls, v):
-        if not v > 0 or v == float("inf"):
+        if v <= 0:
             raise ValueError("Amount must be a positive number")
         return v
 
@@ -76,7 +95,7 @@ class ExpenseResponse(BaseModel):
     expense_id: int
     user_id: int
     category_id: int
-    amount: float
+    amount: Money
     description: str
     expense_date: datetime
     created_at: datetime
@@ -139,7 +158,7 @@ class ChatMessageResponse(BaseModel):
 
 class BudgetCreate(BaseModel):
     category_id: Optional[int] = None
-    amount: float # Positive decimal value
+    amount: MoneyIn  # Positive, at most 2 decimal places
     start_date: Optional[datetime] = None
     period: str = "monthly"
     end_date: Optional[datetime] = None
@@ -183,7 +202,7 @@ class BudgetCreate(BaseModel):
 
 class BudgetUpdate(BaseModel):
     """Schema for updating an existing budget"""
-    amount: Optional[float] = None
+    amount: Optional[MoneyIn] = None
     period: Optional[str] = None
     end_date: Optional[datetime] = None
     is_active: Optional[bool] = None
@@ -228,7 +247,7 @@ class BudgetResponse(BaseModel):
     user_id: int
     category_id: Optional[int]
     category_name: Optional[str] = None
-    amount: float
+    amount: Money
     period: str
     start_date: datetime
     end_date: Optional[datetime]

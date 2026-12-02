@@ -912,6 +912,95 @@ def _():
         check(f"migrated {period} {start}", got[i] == want, got[i])
     s.close()
 
+# ---------------------------------------------------------------- 15. money is exact
+@case("0.10 + 0.20 is exactly 0.30")
+def _():
+    from decimal import Decimal
+    from sqlalchemy import func
+    e = "money@test.com"
+    uid = signup(e); h = login(e); c = cats_for(h)
+    for amt in (0.10, 0.20):
+        r = client.post("/expenses", json={"category_id": c["Food"], "amount": amt, "description": "cents"}, headers=h)
+        check(f"add {amt}", r.status_code == 200, r.text[:120])
+
+    s = SessionLocal()
+    try:
+        total = s.query(func.sum(models.Expense.amount)).filter(models.Expense.user_id == uid).scalar()
+    finally:
+        s.close()
+    check("database sum is exactly Decimal 0.30", isinstance(total, Decimal) and total == Decimal("0.30"), repr(total))
+
+    now = datetime.utcnow()
+    r = client.get(f"/expenses/summary?month={now.month}&year={now.year}", headers=h)
+    check("summary total is the number 0.3", r.json()["total_expense"] == 0.3 and '"total_expense":0.3,' in r.text, r.text[:200])
+    check("summary by category is 0.3", r.json()["by_category"].get("Food") == 0.3, r.json()["by_category"])
+
+    amounts = [x["amount"] for x in client.get("/expenses", headers=h).json()]
+    check("expense amounts are JSON numbers", sorted(amounts) == [0.1, 0.2] and all(isinstance(a, float) for a in amounts), amounts)
+
+    b = client.post("/budgets", json={"category_id": c["Food"], "amount": 10.50}, headers=h)
+    check("budget amount is a JSON number", b.status_code == 200 and b.json()["amount"] == 10.5, b.text[:150])
+    st = next(x for x in client.get("/budgets/status", headers=h).json() if x["budget_id"] == b.json()["budget_id"])
+    check("budget spent is exactly 0.3", st["spent_amount"] == 0.3 and st["remaining_amount"] == 10.2, st)
+
+    r = client.post("/ai/query", json={"query": "how much did i spend on food this month"}, headers=h)
+    check("AI total says $0.30", "$0.30" in r.json()["response"], r.json()["response"])
+    check("AI data is a JSON number", r.json()["data"]["total_spending"] == 0.3, r.json()["data"])
+
+    # ten dimes in all (0.10 + 0.20 above is three): float addition gives 0.9999999999999999
+    for _ in range(7):
+        client.post("/expenses", json={"category_id": c["Shopping"], "amount": 0.1, "description": "dime"}, headers=h)
+    r = client.get(f"/expenses/summary?month={now.month}&year={now.year}", headers=h)
+    check("10 x 0.10 sums to exactly 1.00", r.json()["total_expense"] == 1.0 and '"total_expense":1.0,' in r.text, r.text[:200])
+
+@case("more than 2 decimal places is rejected")
+def _():
+    h = login("money@test.com"); c = cats_for(h)
+    bad = [
+        ("post", "/expenses", {"category_id": c["Food"], "amount": 12.345, "description": "x"}, "expense 12.345"),
+        ("post", "/expenses", {"category_id": c["Food"], "amount": "0.001", "description": "x"}, "expense 0.001 as text"),
+        ("post", "/expenses", {"category_id": c["Food"], "amount": 1e11, "description": "x"}, "expense too large"),
+        ("post", "/budgets", {"amount": 10.005}, "budget 10.005"),
+    ]
+    for method, path, body, label in bad:
+        r = getattr(client, method)(path, json=body, headers=h)
+        msgs = " ".join(d.get("msg", "") for d in r.json().get("detail", [])) if r.status_code == 422 else ""
+        check(f"reject {label}", r.status_code == 422, f"{r.status_code} {r.text[:150]}")
+        if "too large" not in label:
+            check(f"reject {label} explains why", "at most 2 decimal places" in msgs, msgs)
+    eid = client.get("/expenses", headers=h).json()[0]["expense_id"]
+    r = client.put(f"/expenses/{eid}", json={"category_id": c["Food"], "amount": 1.999, "description": "x"}, headers=h)
+    check("reject update to 1.999", r.status_code == 422, r.status_code)
+    bid = client.get("/budgets", headers=h).json()[0]["budget_id"]
+    r = client.put(f"/budgets/{bid}", json={"amount": 5.555}, headers=h)
+    check("reject budget update to 5.555", r.status_code == 422, r.status_code)
+    for ok in (12.3, "12.30", 7, 0.01):
+        r = client.post("/expenses", json={"category_id": c["Food"], "amount": ok, "description": "ok"}, headers=h)
+        check(f"accept {ok!r}", r.status_code == 200 and r.json()["amount"] == float(ok), r.text[:120])
+
+@case("float amounts migrate to whole cents")
+def _():
+    import sqlite3, tempfile as _tf
+    from sqlalchemy import create_engine
+    from database.migrations import migrate_amounts_to_numeric
+    path = os.path.join(_tf.mkdtemp(), "floats.db")
+    con = sqlite3.connect(path)
+    con.executescript("""
+        CREATE TABLE expenses (expense_id INTEGER PRIMARY KEY, amount FLOAT NOT NULL);
+        CREATE TABLE budgets (budget_id INTEGER PRIMARY KEY, amount FLOAT NOT NULL);
+        INSERT INTO expenses VALUES (1, 12.346), (2, 0.1), (3, 5.0), (4, 2.004);
+        INSERT INTO budgets VALUES (1, 99.999);
+    """)
+    con.commit(); con.close()
+    eng = create_engine(f"sqlite:///{path}")
+    migrate_amounts_to_numeric(eng)
+    migrate_amounts_to_numeric(eng)  # second run is a no-op
+    con = sqlite3.connect(path)
+    got = dict(con.execute("SELECT expense_id, amount FROM expenses").fetchall())
+    check("expense amounts rounded to cents", got == {1: 12.35, 2: 0.1, 3: 5.0, 4: 2.0}, got)
+    check("budget amount rounded to cents", con.execute("SELECT amount FROM budgets").fetchone()[0] == 100.0, "")
+    con.close()
+
 # ---------------------------------------------------------------- report
 print(f"\n{PASSES} checks passed, {len(FAILS)} failed\n")
 for f in FAILS:

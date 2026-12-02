@@ -1,4 +1,5 @@
 import re
+from decimal import Decimal
 from typing import Any, Dict, Optional, List
 from sqlalchemy.orm import Session
 from sqlalchemy import func
@@ -116,7 +117,7 @@ def get_monthly_expense_summary(db: Session, user_id: int, month: int, year: int
             models.Expense.expense_date >= start,
             models.Expense.expense_date < end
         )
-        .scalar() or 0.0
+        .scalar() or Decimal("0")  # Decimal even when empty, so it mixes with other sums
     )
 
 
@@ -136,7 +137,7 @@ def monthly_total(parsed_intent: ParsedIntent, db: Session, user_id: int) -> AIR
             .filter(models.Category.name.ilike(f"%{parsed_intent.category}%"))
         on_cat = f" on {parsed_intent.category}"
 
-    total_spending = query.scalar() or 0.0
+    total_spending = query.scalar() or Decimal("0")
 
     if parsed_intent.time and parsed_intent.time.month and parsed_intent.time.year:
         label = datetime(parsed_intent.time.year, parsed_intent.time.month, 1).strftime("%B %Y")
@@ -890,7 +891,8 @@ def suggest_budget_from_history(db: Session, user_id: int, category_id: Optional
     else:
         category_name = "Overall"
     
-    total_spent = query.scalar() or 0.0
+    # Suggestions are derived figures (averages, +/-10%); float is fine once the sum itself is exact
+    total_spent = float(query.scalar() or 0)
     monthly_avg = total_spent / 3
     
     # Suggest budget with 10% buffer
