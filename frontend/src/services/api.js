@@ -2,6 +2,28 @@
 
 const API_BASE = import.meta.env.VITE_API_URL || 'http://127.0.0.1:8000';
 
+// Turn a FastAPI error body into readable text. A 422 sends detail as a list of
+// {loc, msg, ...} objects; other errors send detail as a string.
+export function errorMessage(body, fallback = "Something went wrong") {
+  const detail = body?.detail;
+  if (typeof detail === "string" && detail) return detail;
+  if (Array.isArray(detail) && detail.length) {
+    return detail
+      .map(d => (typeof d === "string" ? d : d?.msg || ""))
+      .map(m => m.replace(/^Value error, /, ""))
+      .filter(Boolean)
+      .join(" ") || fallback;
+  }
+  return fallback;
+}
+
+// Read an error response's body (if it's JSON) and return a readable message
+export async function readError(response, fallback) {
+  let body = null;
+  try { body = await response.json(); } catch { /* not JSON */ }
+  return errorMessage(body, fallback);
+}
+
 // Helper to get auth headers
 function getAuthHeaders() {
   const token = localStorage.getItem("access_token");
@@ -21,8 +43,7 @@ export async function createUser(name, email, password) {
   });
   
   if (!response.ok) {
-    const error = await response.json();
-    throw new Error(error.detail || "Failed to create user");
+    throw new Error(await readError(response, "Failed to create user"));
   }
   
   return await response.json();
@@ -68,8 +89,7 @@ export async function createExpense(category_id, amount, description, created_at
   });
   
   if (!response.ok) {
-    const error = await response.json();
-    throw new Error(error.detail || "Failed to create expense");
+    throw new Error(await readError(response, "Failed to create expense"));
   }
   
   return await response.json();
@@ -113,8 +133,7 @@ export async function updateExpense(expenseId, updates) {
   });
   
   if (!response.ok) {
-    const error = await response.json();
-    throw new Error(error.detail || "Failed to update expense");
+    throw new Error(await readError(response, "Failed to update expense"));
   }
   
   return await response.json();
@@ -155,8 +174,7 @@ export async function createCategory(name) {
   });
   
   if (!response.ok) {
-    const error = await response.json();
-    throw new Error(error.detail || "Failed to create category");
+    throw new Error(await readError(response, "Failed to create category"));
   }
   
   return await response.json();
@@ -185,8 +203,7 @@ export async function createBudget(category_id, amount, period, start_date = nul
   });
   
   if (!response.ok) {
-    const error = await response.json();
-    throw new Error(error.detail || "Failed to create budget");
+    throw new Error(await readError(response, "Failed to create budget"));
   }
   
   return await response.json();
@@ -237,8 +254,7 @@ export async function updateBudget(budgetId, updates) {
   });
   
   if (!response.ok) {
-    const error = await response.json();
-    throw new Error(error.detail || "Failed to update budget");
+    throw new Error(await readError(response, "Failed to update budget"));
   }
   
   return await response.json();
@@ -282,8 +298,7 @@ export async function queryAI(query) {
   });
   
   if (!response.ok) {
-    const error = await response.json();
-    throw new Error(error.detail || "Failed to query AI");
+    throw new Error(await readError(response, "Failed to query AI"));
   }
   
   return await response.json();

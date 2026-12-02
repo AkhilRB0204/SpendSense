@@ -68,7 +68,7 @@ class ExpenseCreate(BaseModel):
             # Parse MM/DD/YYYY format
             return datetime.strptime(v, "%m/%d/%Y")
         except ValueError:
-            raise ValueError("created_at must be in MM/DD/YYYY format, e.g., 12/15/2025")
+            raise ValueError("Date must be in MM/DD/YYYY format, e.g., 12/15/2025")
 
 
 

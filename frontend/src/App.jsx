@@ -8,6 +8,7 @@ import {
   PlusCircle, Target, Menu, X, LogOut, Send, Trash2, Download,
   Search, ChevronLeft, ChevronRight, AlertTriangle, Bookmark, Check
 } from 'lucide-react';
+import { readError } from './services/api';
 
 const API_BASE = import.meta.env.VITE_API_URL || 'http://127.0.0.1:8000';
 const TEMPLATES_KEY = 'spendsense_templates';
@@ -54,7 +55,7 @@ async function login(email, password) {
     headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
     body: formData
   });
-  if (!response.ok) { const e = await response.json(); throw new Error(e.detail || 'Login failed'); }
+  if (!response.ok) throw new Error(await readError(response, 'Login failed'));
   const data = await response.json();
   localStorage.setItem('access_token', data.access_token);
   return data;
@@ -66,7 +67,7 @@ async function register(name, email, password) {
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ name, email, password })
   });
-  if (!response.ok) { const e = await response.json(); throw new Error(e.detail || 'Registration failed'); }
+  if (!response.ok) throw new Error(await readError(response, 'Registration failed'));
   return await response.json();
 }
 
@@ -90,13 +91,13 @@ async function createExpense(category_id, amount, description, created_at) {
   const response = handle401(await fetch(`${API_BASE}/expenses`, {
     method: 'POST', headers: getAuthHeaders(), body: JSON.stringify(body)
   }));
-  if (!response.ok) { const e = await response.json(); throw new Error(e.detail || 'Failed to create expense'); }
+  if (!response.ok) throw new Error(await readError(response, 'Failed to create expense'));
   return await response.json();
 }
 
 async function deleteExpense(expenseId) {
   const response = await fetch(`${API_BASE}/expenses/${expenseId}`, { method: 'DELETE', headers: getAuthHeaders() });
-  if (!response.ok) throw new Error('Failed to delete expense');
+  if (!response.ok) throw new Error(await readError(response, 'Failed to delete expense'));
   return await response.json();
 }
 
@@ -110,7 +111,7 @@ async function createCategory(name) {
   const response = await fetch(`${API_BASE}/categories`, {
     method: 'POST', headers: getAuthHeaders(), body: JSON.stringify({ name })
   });
-  if (!response.ok) { const e = await response.json(); throw new Error(e.detail || 'Failed to create category'); }
+  if (!response.ok) throw new Error(await readError(response, 'Failed to create category'));
   return await response.json();
 }
 
@@ -137,13 +138,13 @@ async function createBudget(category_id, amount, period, alert_threshold) {
     method: 'POST', headers: getAuthHeaders(),
     body: JSON.stringify({ category_id: category_id || null, amount, period, alert_threshold })
   });
-  if (!response.ok) { const e = await response.json(); throw new Error(e.detail || 'Failed to create budget'); }
+  if (!response.ok) throw new Error(await readError(response, 'Failed to create budget'));
   return await response.json();
 }
 
 async function deleteBudget(budgetId) {
   const response = await fetch(`${API_BASE}/budgets/${budgetId}`, { method: 'DELETE', headers: getAuthHeaders() });
-  if (!response.ok) throw new Error('Failed to delete budget');
+  if (!response.ok) throw new Error(await readError(response, 'Failed to delete budget'));
   return await response.json();
 }
 
@@ -152,7 +153,7 @@ async function queryAI(query, context = []) {
     method: 'POST', headers: getAuthHeaders(), body: JSON.stringify({ query, context })
   });
   if (response.status === 401) { localStorage.removeItem('access_token'); window.location.reload(); return; }
-  if (!response.ok) { const e = await response.json(); throw new Error(e.detail || 'Failed to query AI'); }
+  if (!response.ok) throw new Error(await readError(response, 'Failed to query AI'));
   return await response.json();
 }
 
@@ -299,6 +300,27 @@ function Navigation({ currentPage, setCurrentPage, onLogout, user }) {
   );
 }
 
+// ── Inline errors ──────────────────────────────────────────────────────────
+
+function FormError({ message }) {
+  if (!message) return null;
+  return (
+    <div role="alert" className="flex items-start gap-2 p-3 rounded-lg text-sm bg-red-50 text-red-700">
+      <AlertTriangle className="w-4 h-4 mt-0.5 flex-shrink-0" /><span>{message}</span>
+    </div>
+  );
+}
+
+function PageError({ message, onDismiss }) {
+  if (!message) return null;
+  return (
+    <div role="alert" className="flex items-start gap-2 p-3 rounded-lg text-sm bg-red-50 text-red-700 border border-red-100">
+      <AlertTriangle className="w-4 h-4 mt-0.5 flex-shrink-0" /><span className="flex-1">{message}</span>
+      <button onClick={onDismiss} aria-label="Dismiss" className="text-red-400 hover:text-red-700"><X className="w-4 h-4" /></button>
+    </div>
+  );
+}
+
 // ── Auth ───────────────────────────────────────────────────────────────────
 
 function AuthPage({ onLogin }) {
@@ -320,7 +342,7 @@ function AuthPage({ onLogin }) {
       } else {
         if (!validateEmail(formData.email)) { setError('Invalid email format'); setLoading(false); return; }
         const v = validatePassword(formData.password);
-        if (!v.valid) { setError(v.errors[0]); setLoading(false); return; }
+        if (!v.valid) { setPasswordErrors(v.errors); setLoading(false); return; }
         await register(formData.name, formData.email, formData.password);
         setIsLogin(true);
         setError('Account created! Please login.');
@@ -566,6 +588,13 @@ function Expenses({ user }) {
   const [templates, setTemplates]   = useState(getTemplates());
   const [showTemplates, setShowTemplates] = useState(false);
   const [formData, setFormData]     = useState({ category_id: '', amount: '', description: '', created_at: '' });
+  const [formError, setFormError]   = useState('');   // shown in the add-expense modal
+  const [pageError, setPageError]   = useState('');   // delete / template failures
+
+  // Editing any field clears the form's error
+  const setField = (field, value) => { setFormData(f => ({ ...f, [field]: value })); setFormError(''); };
+  const openModal = () => { setFormError(''); setShowAddModal(true); };
+  const closeModal = () => { setFormError(''); setShowAddModal(false); };
 
   useEffect(() => { loadData(); }, []);
 
@@ -590,15 +619,16 @@ function Expenses({ user }) {
     e.preventDefault();
     try {
       await createExpense(parseInt(formData.category_id), parseFloat(formData.amount), formData.description, formData.created_at || undefined);
-      setShowAddModal(false);
+      closeModal();
       setFormData({ category_id: '', amount: '', description: '', created_at: '' });
       loadData();
-    } catch (err) { alert(err.message); }
+    } catch (err) { setFormError(err.message); }
   };
 
   const handleDelete = async (id) => {
     if (!window.confirm('Delete this expense?')) return;
-    try { await deleteExpense(id); loadData(); } catch (err) { alert(err.message); }
+    setPageError('');
+    try { await deleteExpense(id); loadData(); } catch (err) { setPageError(err.message); }
   };
 
   const saveAsTemplate = (expense) => {
@@ -611,8 +641,9 @@ function Expenses({ user }) {
 
   const applyTemplate = async (tpl) => {
     if (!window.confirm(`Add "${tpl.name}" — $${tpl.amount} — ${catMap[tpl.category_id] || 'Unknown'}?`)) return;
+    setPageError('');
     try { await createExpense(tpl.category_id, tpl.amount, tpl.description); loadData(); }
-    catch (err) { alert(err.message); }
+    catch (err) { setPageError(`Couldn't add "${tpl.name}": ${err.message}`); }
   };
 
   const deleteTemplate = (id) => {
@@ -624,8 +655,9 @@ function Expenses({ user }) {
   const addNewCategory = async () => {
     const name = prompt('New category name:');
     if (!name?.trim()) return;
+    setFormError('');
     try { await createCategory(name.trim()); const c = await fetchCategories(); setCategories(c); }
-    catch (err) { alert(err.message || 'Failed to create category'); }
+    catch (err) { setFormError(err.message || 'Failed to create category'); }
   };
 
   return (
@@ -641,11 +673,13 @@ function Expenses({ user }) {
           className="flex items-center gap-2 px-4 py-2 bg-purple-50 text-purple-700 rounded-lg hover:bg-purple-100 transition text-sm font-medium">
           <Bookmark className="w-4 h-4" /><span>Templates {templates.length > 0 && `(${templates.length})`}</span>
         </button>
-        <button onClick={() => setShowAddModal(true)}
+        <button onClick={openModal}
           className="flex items-center gap-2 px-4 py-2 bg-indigo-600 text-white rounded-lg hover:bg-indigo-700 transition">
           <PlusCircle className="w-5 h-5" /><span>Add Expense</span>
         </button>
       </div>
+
+      <PageError message={pageError} onDismiss={() => setPageError('')} />
 
       {/* Quick-add templates panel */}
       {showTemplates && (
@@ -752,7 +786,7 @@ function Expenses({ user }) {
               <div>
                 <label className="block text-sm font-medium text-gray-700 mb-1">Category</label>
                 <div className="flex gap-2">
-                  <select value={formData.category_id} onChange={e => setFormData({ ...formData, category_id: e.target.value })}
+                  <select value={formData.category_id} onChange={e => setField('category_id', e.target.value)}
                     className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-indigo-500" required>
                     <option value="">Select category</option>
                     {categories.map(c => <option key={c.category_id} value={c.category_id}>{c.name}</option>)}
@@ -766,23 +800,24 @@ function Expenses({ user }) {
               <div>
                 <label className="block text-sm font-medium text-gray-700 mb-1">Amount ($)</label>
                 <input type="number" step="0.01" value={formData.amount}
-                  onChange={e => setFormData({ ...formData, amount: e.target.value })}
+                  onChange={e => setField('amount', e.target.value)}
                   className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-indigo-500" required />
               </div>
               <div>
                 <label className="block text-sm font-medium text-gray-700 mb-1">Description</label>
                 <input type="text" value={formData.description}
-                  onChange={e => setFormData({ ...formData, description: e.target.value })}
+                  onChange={e => setField('description', e.target.value)}
                   className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-indigo-500" required />
               </div>
               <div>
                 <label className="block text-sm font-medium text-gray-700 mb-1">Date (MM/DD/YYYY) — optional</label>
                 <input type="text" placeholder="01/13/2026" value={formData.created_at}
-                  onChange={e => setFormData({ ...formData, created_at: e.target.value })}
+                  onChange={e => setField('created_at', e.target.value)}
                   className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-indigo-500" />
               </div>
+              <FormError message={formError} />
               <div className="flex gap-3 pt-2">
-                <button type="button" onClick={() => setShowAddModal(false)}
+                <button type="button" onClick={closeModal}
                   className="flex-1 px-4 py-2 border border-gray-300 rounded-lg hover:bg-gray-50">Cancel</button>
                 <button type="submit"
                   className="flex-1 px-4 py-2 bg-indigo-600 text-white rounded-lg hover:bg-indigo-700">Add Expense</button>
@@ -802,6 +837,13 @@ function Budgets({ user }) {
   const [categories, setCategories] = useState([]);
   const [showAddModal, setShowAddModal] = useState(false);
   const [formData, setFormData]     = useState({ category_id: '', amount: '', period: 'monthly', alert_threshold: '0.8' });
+  const [formError, setFormError]   = useState('');   // shown in the set-budget modal
+  const [pageError, setPageError]   = useState('');   // delete failures
+
+  // Editing any field clears the form's error
+  const setField = (field, value) => { setFormData(f => ({ ...f, [field]: value })); setFormError(''); };
+  const openModal = () => { setFormError(''); setShowAddModal(true); };
+  const closeModal = () => { setFormError(''); setShowAddModal(false); };
 
   useEffect(() => { loadData(); }, []);
 
@@ -818,33 +860,37 @@ function Budgets({ user }) {
     try {
       await createBudget(formData.category_id ? parseInt(formData.category_id) : null,
         parseFloat(formData.amount), formData.period, parseFloat(formData.alert_threshold));
-      setShowAddModal(false);
+      closeModal();
       setFormData({ category_id: '', amount: '', period: 'monthly', alert_threshold: '0.8' });
       loadData();
-    } catch (err) { alert(err.message); }
+    } catch (err) { setFormError(err.message); }
   };
 
   const handleDelete = async (id) => {
     if (!window.confirm('Delete this budget?')) return;
-    try { await deleteBudget(id); loadData(); } catch (err) { alert(err.message); }
+    setPageError('');
+    try { await deleteBudget(id); loadData(); } catch (err) { setPageError(err.message); }
   };
 
   const addNewCategory = async () => {
     const name = prompt('New category name:');
     if (!name?.trim()) return;
+    setFormError('');
     try { await createCategory(name.trim()); const c = await fetchCategories(); setCategories(c); }
-    catch (err) { alert(err.message); }
+    catch (err) { setFormError(err.message || 'Failed to create category'); }
   };
 
   return (
     <div className="space-y-6">
       <div className="flex items-center justify-between">
         <h1 className="text-3xl font-bold text-gray-900">Budgets</h1>
-        <button onClick={() => setShowAddModal(true)}
+        <button onClick={openModal}
           className="flex items-center gap-2 px-4 py-2 bg-indigo-600 text-white rounded-lg hover:bg-indigo-700 transition">
           <Target className="w-5 h-5" /><span>Set Budget</span>
         </button>
       </div>
+
+      <PageError message={pageError} onDismiss={() => setPageError('')} />
 
       {budgets.length === 0 && (
         <div className="bg-white rounded-xl p-12 shadow-lg border border-gray-100 text-center text-gray-400">
@@ -919,7 +965,7 @@ function Budgets({ user }) {
               <div>
                 <label className="block text-sm font-medium text-gray-700 mb-1">Category (empty = overall)</label>
                 <div className="flex gap-2">
-                  <select value={formData.category_id} onChange={e => setFormData({ ...formData, category_id: e.target.value })}
+                  <select value={formData.category_id} onChange={e => setField('category_id', e.target.value)}
                     className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-indigo-500">
                     <option value="">Overall Budget</option>
                     {categories.map(c => <option key={c.category_id} value={c.category_id}>{c.name}</option>)}
@@ -933,12 +979,12 @@ function Budgets({ user }) {
               <div>
                 <label className="block text-sm font-medium text-gray-700 mb-1">Amount ($)</label>
                 <input type="number" step="0.01" value={formData.amount}
-                  onChange={e => setFormData({ ...formData, amount: e.target.value })}
+                  onChange={e => setField('amount', e.target.value)}
                   className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-indigo-500" required />
               </div>
               <div>
                 <label className="block text-sm font-medium text-gray-700 mb-1">Period</label>
-                <select value={formData.period} onChange={e => setFormData({ ...formData, period: e.target.value })}
+                <select value={formData.period} onChange={e => setField('period', e.target.value)}
                   className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-indigo-500">
                   {['daily', 'weekly', 'monthly', 'yearly'].map(p => <option key={p} value={p} className="capitalize">{p}</option>)}
                 </select>
@@ -946,12 +992,13 @@ function Budgets({ user }) {
               <div>
                 <label className="block text-sm font-medium text-gray-700 mb-1">Alert Threshold (0–1)</label>
                 <input type="number" step="0.1" min="0" max="1" value={formData.alert_threshold}
-                  onChange={e => setFormData({ ...formData, alert_threshold: e.target.value })}
+                  onChange={e => setField('alert_threshold', e.target.value)}
                   className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-indigo-500" required />
                 <p className="text-xs text-gray-400 mt-1">Alert when you reach this fraction (0.8 = 80%)</p>
               </div>
+              <FormError message={formError} />
               <div className="flex gap-3 pt-2">
-                <button type="button" onClick={() => setShowAddModal(false)}
+                <button type="button" onClick={closeModal}
                   className="flex-1 px-4 py-2 border border-gray-300 rounded-lg hover:bg-gray-50">Cancel</button>
                 <button type="submit"
                   className="flex-1 px-4 py-2 bg-indigo-600 text-white rounded-lg hover:bg-indigo-700">Set Budget</button>
@@ -977,6 +1024,7 @@ const SUGGESTED_QUERIES = [
 
 function AIDataCard({ data, categories, onExpenseCreated }) {
   const [confirmed, setConfirmed] = useState(false);
+  const [error, setError] = useState('');
 
   if (!data) return null;
 
@@ -984,12 +1032,13 @@ function AIDataCard({ data, categories, onExpenseCreated }) {
   if (data.action === 'create_expense') {
     const cat = categories.find(c => c.name.toLowerCase() === data.suggested_category?.toLowerCase());
     const handleConfirm = async () => {
-      if (!cat) { alert("Couldn't match category — please add the expense manually."); return; }
+      if (!cat) { setError("Couldn't match category — please add the expense manually."); return; }
+      setError('');
       try {
         await createExpense(cat.category_id, data.amount, data.description);
         setConfirmed(true);
         onExpenseCreated?.();
-      } catch (err) { alert(err.message); }
+      } catch (err) { setError(err.message); }
     };
     if (confirmed) return <div className="mt-2 text-sm text-green-700 flex items-center gap-1"><Check className="w-4 h-4" /> Added!</div>;
     return (
@@ -999,6 +1048,7 @@ function AIDataCard({ data, categories, onExpenseCreated }) {
         <p className="text-sm text-gray-700">{data.description}</p>
         {data.suggested_category && <p className="text-xs text-gray-400">Category: {data.suggested_category}</p>}
         {!cat && <p className="text-xs text-red-500">⚠ No matching category found</p>}
+        <FormError message={error} />
         <div className="flex gap-2 pt-1">
           <button onClick={handleConfirm} disabled={!cat}
             className="px-4 py-1.5 bg-indigo-600 text-white text-sm rounded-lg hover:bg-indigo-700 disabled:opacity-40">
