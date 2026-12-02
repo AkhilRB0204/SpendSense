@@ -101,7 +101,7 @@ async function deleteExpense(expenseId) {
 }
 
 async function fetchCategories() {
-  const response = await fetch(`${API_BASE}/categories`, { headers: { 'Content-Type': 'application/json' } });
+  const response = handle401(await fetch(`${API_BASE}/categories`, { headers: getAuthHeaders() }));
   if (!response.ok) throw new Error('Failed to fetch categories');
   return await response.json();
 }

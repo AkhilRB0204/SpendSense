@@ -137,7 +137,7 @@ export async function deleteExpense(expenseId) {
 
 export async function fetchCategories() {
   const response = await fetch(`${API_BASE}/categories`, {
-    headers: { "Content-Type": "application/json" }
+    headers: getAuthHeaders()
   });
   
   if (!response.ok) {

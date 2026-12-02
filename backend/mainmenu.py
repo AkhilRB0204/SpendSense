@@ -17,6 +17,7 @@ from fastapi import Request
 import auth  # Import the module, not individual functions yet
 from database import models, database, schemas, crud
 from database.database import engine, SessionLocal
+from database.migrations import run_migrations
 
 from ai.processor import process_ai_query
 from ai.parser import parse_intent
@@ -47,8 +48,9 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
-# Create all tables
+# Create all tables, then bring existing ones up to date
 models.Base.metadata.create_all(bind=engine)
+run_migrations(engine)
 
 # Dependency: get DB session
 def get_db():
@@ -132,9 +134,9 @@ def create_category_endpoint(
     db: Session = Depends(get_db),
     current_user: dict = Depends(auth.get_current_user)
 ):
-    if crud.get_category_by_name(db, category.name):
+    if crud.get_category_by_name(db, category.name, current_user['user_id']):
         raise HTTPException(status_code=400, detail="Category already exists")
-    return crud.create_category(db, category.name)
+    return crud.create_category(db, category.name, current_user['user_id'])
 
 @app.put("/categories/{category_id}", response_model=schemas.CategoryResponse)
 def update_category_endpoint(
@@ -143,10 +145,10 @@ def update_category_endpoint(
     db: Session = Depends(get_db),
     current_user: dict = Depends(auth.get_current_user)
 ):
-    category = crud.get_category_by_id(db, category_id)
+    category = crud.get_user_category(db, category_id, current_user['user_id'])
     if not category:
         raise HTTPException(status_code=404, detail="Category not found")
-    existing = crud.get_category_by_name(db, category_update.name)
+    existing = crud.get_category_by_name(db, category_update.name, current_user['user_id'])
     if existing and existing.category_id != category_id:
         raise HTTPException(status_code=400, detail="Category already exists")
     category.name = category_update.name
@@ -160,7 +162,7 @@ def delete_category_endpoint(
     db: Session = Depends(get_db),
     current_user: dict = Depends(auth.get_current_user)
 ):
-    category = crud.get_category_by_id(db, category_id)
+    category = crud.get_user_category(db, category_id, current_user['user_id'])
     if not category:
         raise HTTPException(status_code=404, detail="Category not found")
     in_use = db.query(models.Expense.expense_id).filter(models.Expense.category_id == category_id).first() or \
@@ -178,7 +180,7 @@ def create_expense_endpoint(
     db: Session = Depends(get_db),
     current_user: dict = Depends(auth.get_current_user)
 ):
-    if not crud.get_category_by_id(db, expense.category_id):
+    if not crud.get_user_category(db, expense.category_id, current_user['user_id']):
         raise HTTPException(status_code=404, detail="Category not found")
     return crud.create_expense(db, current_user['user_id'], expense.category_id, expense.amount, expense.description, expense_date=expense.created_at)
 
@@ -194,7 +196,7 @@ def update_expense_endpoint(
         raise HTTPException(status_code=404, detail="Expense not found")
     if expense.user_id != current_user['user_id']:
         raise HTTPException(status_code=403, detail="Not authorized")
-    if not crud.get_category_by_id(db, expense_update.category_id):
+    if not crud.get_user_category(db, expense_update.category_id, current_user['user_id']):
         raise HTTPException(status_code=404, detail="Category not found")
     updated_expense = crud.update_expense(
         db,
@@ -233,7 +235,7 @@ def create_budget(
         raise HTTPException(status_code=404, detail="User not found")
     
     if budget.category_id is not None:
-        category = crud.get_category_by_id(db, budget.category_id)
+        category = crud.get_user_category(db, budget.category_id, user.user_id)
         if not category:
             raise HTTPException(status_code=404, detail="Category not found")
     
@@ -461,9 +463,11 @@ def get_chat_history(user_id: int, db: Session = Depends(get_db), current_user: 
 
 # Get all categories
 @app.get("/categories", response_model=List[schemas.CategoryResponse])
-def get_all_categories(db: Session = Depends(get_db)):
-    categories = db.query(models.Category).all()
-    return categories
+def get_all_categories(
+    db: Session = Depends(get_db),
+    current_user: dict = Depends(auth.get_current_user)
+):
+    return crud.get_user_categories(db, current_user['user_id'])
 
 @app.get("/expenses", response_model=List[schemas.ExpenseResponse])
 def get_user_expenses(

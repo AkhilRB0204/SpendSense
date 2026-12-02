@@ -71,6 +71,7 @@ def process_ai_query(parsed_intent: ParsedIntent, db: Session, user_id: int) -> 
             category_id = None
             if parsed_intent.category:
                 category = db.query(models.Category).filter(
+                    models.Category.user_id == user_id,
                     models.Category.name.ilike(f"%{parsed_intent.category}%")
                 ).first()
                 if category:

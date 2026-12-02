@@ -14,6 +14,7 @@ def create_user(db: Session, name: str, email: str, password: str):
     db.add(db_user)
     db.commit()
     db.refresh(db_user)
+    ensure_default_categories(db, db_user.user_id)
     return db_user
 
 def update_user(db: Session, user_id: int, name: str = None, email: str = None, password: str = None):
@@ -63,21 +64,47 @@ def verify_user_credentials(db: Session, email: str, password: str):
 
 #  CATEGORIES 
 
-def get_category_by_name(db: Session, name: str):
-    # Retrieve a category by name
-    return db.query(models.Category).filter(func.lower(models.Category.name) == name.strip().lower()).first()
+# Every new user starts with these, so the expense form and AI chat have categories to match
+DEFAULT_CATEGORIES = ['Food', 'Shopping', 'Entertainment', 'Utilities', 'Transportation', 'Health']
+
+def get_category_by_name(db: Session, name: str, user_id: int):
+    # Retrieve one of the user's categories by name (case-insensitive)
+    return db.query(models.Category).filter(
+        models.Category.user_id == user_id,
+        func.lower(models.Category.name) == name.strip().lower()
+    ).first()
 
 def get_category_by_id(db: Session, category_id: int):
-    # Retrieve a category by its ID
+    # Retrieve a category by its ID, whoever owns it (internal lookups only)
     return db.query(models.Category).filter(models.Category.category_id == category_id).first()
 
-def create_category(db: Session, name: str):
-    # Create a new category
-    db_category = models.Category(name=name)
+def get_user_category(db: Session, category_id: int, user_id: int):
+    # Retrieve a category only if it belongs to the user; endpoints use this so other users' IDs look missing
+    return db.query(models.Category).filter(
+        models.Category.category_id == category_id,
+        models.Category.user_id == user_id
+    ).first()
+
+def get_user_categories(db: Session, user_id: int):
+    return db.query(models.Category).filter(models.Category.user_id == user_id)\
+        .order_by(models.Category.name).all()
+
+def create_category(db: Session, name: str, user_id: int):
+    # Create a new category owned by the user
+    db_category = models.Category(name=name, user_id=user_id)
     db.add(db_category)
     db.commit()
     db.refresh(db_category)
     return db_category
+
+def ensure_default_categories(db: Session, user_id: int):
+    # Add any default category the user doesn't already have
+    existing = {c.name.lower() for c in get_user_categories(db, user_id)}
+    missing = [n for n in DEFAULT_CATEGORIES if n.lower() not in existing]
+    for name in missing:
+        db.add(models.Category(name=name, user_id=user_id))
+    if missing:
+        db.commit()
 
 #  EXPENSES 
 

@@ -71,13 +71,18 @@ def login(email):
 UA, UB, UC = signup("a@test.com"), signup("b@test.com"), signup("c@test.com")
 HA, HB, HC = login("a@test.com"), login("b@test.com"), login("c@test.com")
 
-CATS = {}
-for n in ["Food", "Shopping", "Entertainment", "Utilities", "Transportation", "Health"]:
-    CATS[n] = client.post("/categories", json={"name": n}, headers=HA).json()["category_id"]
+# Categories are per user; every new user starts with the defaults
+def cats_for(headers):
+    r = client.get("/categories", headers=headers)
+    assert r.status_code == 200, r.text
+    return {c["name"]: c["category_id"] for c in r.json()}
+
+CATS, CATS_B, CATS_C = cats_for(HA), cats_for(HB), cats_for(HC)
+CATS_BY_USER = {UA: CATS, UB: CATS_B, UC: CATS_C}
 
 db = SessionLocal()
 def add(uid, cat, amt, when, desc="item"):
-    crud.create_expense(db, uid, CATS[cat], amt, desc, expense_date=when)
+    crud.create_expense(db, uid, CATS_BY_USER[uid][cat], amt, desc, expense_date=when)
 
 # User A: 8 months of history, current month = Food 500 + Shopping 2500
 this_month = NOW.replace(day=1, hour=9)
@@ -285,6 +290,7 @@ def _():
 @case("auth required")
 def _():
     for method, path, body in [("get", "/expenses", None), ("post", "/ai/query", {"query": "x"}), ("get", "/budgets", None),
+                               ("get", "/categories", None),
                                ("get", "/budgets/status", None), ("get", "/expenses/trend", None), ("get", "/users/me", None),
                                ("put", f"/expenses/1", {"category_id": CATS["Food"], "amount": 1, "description": "x"}),
                                ("post", f"/users/{UA}/chat", {"user_id": UA, "sender": "User", "message": "x"}),
@@ -404,7 +410,7 @@ def _():
         if kind == 0:
             return client.post("/ai/query", json={"query": random.choice(qs)}, headers=HA).status_code
         if kind == 1:
-            r = client.post("/expenses", json={"category_id": CATS["Health"], "amount": 1, "description": f"load {i}"}, headers=HB)
+            r = client.post("/expenses", json={"category_id": CATS_B["Health"], "amount": 1, "description": f"load {i}"}, headers=HB)
             return r.status_code
         if kind == 2:
             return client.get("/expenses", headers=HA).status_code
@@ -439,7 +445,7 @@ def _():
 @case("budget lifecycle")
 def _():
     for period in ["daily", "weekly", "monthly", "yearly"]:
-        r = client.post("/budgets", json={"category_id": CATS["Health"], "amount": 50, "period": period}, headers=HC)
+        r = client.post("/budgets", json={"category_id": CATS_C["Health"], "amount": 50, "period": period}, headers=HC)
         check(f"budget {period}", r.status_code == 200, r.text[:150])
     st = client.get("/budgets/status", headers=HC)
     check("status 4 periods", st.status_code == 200 and len(st.json()) == 4, st.text[:200])
@@ -477,7 +483,7 @@ def _():
     if NOW.day >= 27:
         return
     s = SessionLocal()
-    crud.create_expense(s, UC, CATS["Utilities"], 120, "rent due", expense_date=NOW.replace(day=28, hour=0))
+    crud.create_expense(s, UC, CATS_C["Utilities"], 120, "rent due", expense_date=NOW.replace(day=28, hour=0))
     s.close()
     _, total = ask("how much did i spend this month", UC)
     _, trend = ask("spending trend over 3 months", UC)
@@ -525,10 +531,10 @@ def frozen(when):
         st.enter_context(mock.patch.object(m, "datetime", _FrozenDT))
     return st
 
-TT = signup("tt@test.com"); HT = login("tt@test.com")
+TT = signup("tt@test.com"); HT = login("tt@test.com"); CATS_TT = cats_for(HT)
 s = SessionLocal()
 for y, m, amt in [(2026, 11, 100), (2026, 12, 200), (2027, 1, 300)]:
-    crud.create_expense(s, TT, CATS["Food"], amt, f"{y}-{m}", expense_date=datetime(y, m, 5, 12))
+    crud.create_expense(s, TT, CATS_TT["Food"], amt, f"{y}-{m}", expense_date=datetime(y, m, 5, 12))
 s.close()
 
 @case("time travel january")
@@ -563,13 +569,13 @@ def _():
         check("dec31: llm ctx", "Dec 2026: $200.00" in ctx, ctx[:400])
 
 # ---------------------------------------------------------------- 11. date range boundaries
-BD = signup("bd@test.com"); HBD = login("bd@test.com")
+BD = signup("bd@test.com"); HBD = login("bd@test.com"); CATS_BD = cats_for(HBD)
 s = SessionLocal()
 for when, amt in [(datetime(2026, 10, 31, 23, 59, 59), 1), (datetime(2026, 11, 1, 0, 0, 0), 10),
                   (datetime(2026, 11, 30, 23, 59, 59), 100), (datetime(2026, 12, 1, 0, 0, 0), 1000),
                   (datetime(2026, 12, 31, 23, 59, 59), 10000), (datetime(2027, 1, 1, 0, 0, 0), 100000),
                   (datetime(2025, 11, 15, 12), 1000000)]:
-    crud.create_expense(s, BD, CATS["Food"], amt, f"edge {amt}", expense_date=when)
+    crud.create_expense(s, BD, CATS_BD["Food"], amt, f"edge {amt}", expense_date=when)
 s.close()
 
 @case("month boundaries")
@@ -730,6 +736,94 @@ def _():
     check("mch isn't march", p.time and p.time.month == NOW.month, p.time)
     _, r = ask("i payed $30 for gas")
     check("payed expense amount", r.data and r.data.get("amount") == 30.0, r.response)
+
+# ---------------------------------------------------------------- 13. categories are per user
+@case("per-user categories")
+def _():
+    ea, eb = "cat-a@test.com", "cat-b@test.com"
+    signup(ea); signup(eb)
+    ha, hb = login(ea), login(eb)
+
+    # every new user gets their own defaults; two users can each have "Food"
+    ca, cb = cats_for(ha), cats_for(hb)
+    check("defaults for new users", set(ca) == set(crud.DEFAULT_CATEGORIES) == set(cb), (ca, cb))
+    check("same name, different categories", ca["Food"] != cb["Food"], (ca["Food"], cb["Food"]))
+    r = client.post("/categories", json={"name": "Coffee"}, headers=ha)
+    r2 = client.post("/categories", json={"name": "Coffee"}, headers=hb)
+    check("both users can create Coffee", r.status_code == 200 and r2.status_code == 200, f"{r.status_code} {r2.status_code}")
+    a_coffee = r.json()["category_id"]
+    r = client.post("/categories", json={"name": "coffee"}, headers=ha)
+    check("duplicate within one user still 400", r.status_code == 400, r.status_code)
+
+    # B can't see A's categories
+    b_ids = set(cats_for(hb).values())
+    check("B's list excludes A's categories", a_coffee not in b_ids and ca["Food"] not in b_ids, b_ids)
+
+    # B can't rename or delete A's categories
+    r = client.put(f"/categories/{ca['Food']}", json={"name": "Bob was here"}, headers=hb)
+    check("B rename A's category 404", r.status_code == 404, f"{r.status_code} {r.text[:100]}")
+    r = client.delete(f"/categories/{a_coffee}", headers=hb)
+    check("B delete A's category 404", r.status_code == 404, f"{r.status_code} {r.text[:100]}")
+    check("A's Food unchanged", cats_for(ha).get("Food") == ca["Food"], cats_for(ha))
+    check("A's Coffee still there", cats_for(ha).get("Coffee") == a_coffee, cats_for(ha))
+
+    # B can't put expenses or budgets in A's categories
+    r = client.post("/expenses", json={"category_id": ca["Food"], "amount": 5, "description": "x"}, headers=hb)
+    check("B expense in A's category 404", r.status_code == 404, r.status_code)
+    own = client.post("/expenses", json={"category_id": cb["Food"], "amount": 5, "description": "own"}, headers=hb)
+    check("B expense in own category", own.status_code == 200, own.text[:100])
+    r = client.put(f"/expenses/{own.json()['expense_id']}", json={"category_id": ca["Food"], "amount": 5, "description": "x"}, headers=hb)
+    check("B move expense into A's category 404", r.status_code == 404, r.status_code)
+    r = client.post("/budgets", json={"category_id": ca["Food"], "amount": 50}, headers=hb)
+    check("B budget on A's category 404", r.status_code == 404, r.status_code)
+
+    # the owner can still rename and delete
+    r = client.put(f"/categories/{a_coffee}", json={"name": "Cafe"}, headers=ha)
+    check("A renames own category", r.status_code == 200 and r.json()["name"] == "Cafe", r.text[:100])
+    check("B's Coffee unaffected", "Coffee" in cats_for(hb), cats_for(hb))
+    r = client.delete(f"/categories/{a_coffee}", headers=ha)
+    check("A deletes own category", r.status_code == 200, r.status_code)
+
+@case("legacy global categories migrate to owners")
+def _():
+    import sqlite3, tempfile as _tf
+    from sqlalchemy import create_engine
+    from database.migrations import run_migrations
+    path = os.path.join(_tf.mkdtemp(), "legacy.db")
+    con = sqlite3.connect(path)
+    con.executescript("""
+        CREATE TABLE users (user_id INTEGER PRIMARY KEY, name VARCHAR NOT NULL, email VARCHAR NOT NULL,
+                            password VARCHAR NOT NULL, deleted_at DATETIME);
+        CREATE TABLE categories (category_id INTEGER NOT NULL PRIMARY KEY, name VARCHAR NOT NULL);
+        CREATE UNIQUE INDEX ix_categories_name ON categories (name);
+        CREATE TABLE expenses (expense_id INTEGER PRIMARY KEY, user_id INTEGER, category_id INTEGER, amount FLOAT,
+                               description VARCHAR, expense_date DATETIME, created_at DATETIME, updated_at DATETIME,
+                               deleted_at DATETIME);
+        CREATE TABLE budgets (budget_id INTEGER PRIMARY KEY, user_id INTEGER, category_id INTEGER, amount FLOAT,
+                              period VARCHAR, start_date DATETIME, end_date DATETIME, is_active INTEGER,
+                              alert_threshold FLOAT, created_at DATETIME, updated_at DATETIME, deleted_at DATETIME);
+        INSERT INTO users VALUES (1,'a','a@x','p',NULL), (2,'b','b@x','p',NULL), (3,'c','c@x','p',NULL);
+        INSERT INTO categories VALUES (10,'Food'), (11,'Rent'), (12,'Unused');
+        INSERT INTO expenses (expense_id,user_id,category_id,amount) VALUES (1,1,10,5), (2,2,10,7), (3,1,11,900);
+        INSERT INTO budgets (budget_id,user_id,category_id,amount) VALUES (1,3,10,100);
+    """)
+    con.commit(); con.close()
+    eng = create_engine(f"sqlite:///{path}")
+    run_migrations(eng)
+    run_migrations(eng)  # second run must be a no-op
+    con = sqlite3.connect(path)
+    q = lambda sql: con.execute(sql).fetchall()
+    food_owners = sorted(u for (u,) in q("SELECT user_id FROM categories WHERE name='Food'"))
+    check("shared Food split per user", food_owners == [1, 2, 3], food_owners)
+    check("expenses repointed to own Food", q("""SELECT e.user_id = c.user_id FROM expenses e
+        JOIN categories c ON c.category_id = e.category_id""") == [(1,), (1,), (1,)], q("SELECT * FROM expenses"))
+    check("budget repointed to own Food", q("""SELECT c.user_id FROM budgets b
+        JOIN categories c ON c.category_id = b.category_id""") == [(3,)], q("SELECT * FROM budgets"))
+    check("Rent goes to its only user", q("SELECT user_id FROM categories WHERE name='Rent'") == [(1,)], "")
+    check("unused category hidden, not deleted", q("SELECT user_id FROM categories WHERE name='Unused'") == [(None,)], "")
+    check("defaults added once per user", q("""SELECT COUNT(*) FROM categories WHERE name='Shopping'""") == [(3,)], "")
+    check("old unique index dropped", not q("SELECT 1 FROM sqlite_master WHERE name='ix_categories_name'"), "")
+    con.close()
 
 # ---------------------------------------------------------------- report
 print(f"\n{PASSES} checks passed, {len(FAILS)} failed\n")

@@ -1,4 +1,4 @@
-from sqlalchemy import Column, Integer, String, Float, ForeignKey, DateTime, Index
+from sqlalchemy import Column, Integer, String, Float, ForeignKey, DateTime, Index, UniqueConstraint
 from sqlalchemy.orm import relationship, declarative_base
 from datetime import datetime
 
@@ -31,9 +31,13 @@ class User(Base):
 
 class Category(Base):
     __tablename__ = "categories"
+    # Each user has their own categories; two users can both have "Food"
+    __table_args__ = (UniqueConstraint("user_id", "name", name="uq_categories_user_name"),)
 
     category_id = Column(Integer, primary_key=True, index=True)
-    name = Column(String, unique=True, index=True, nullable=False)  # Category name
+    name = Column(String, nullable=False)  # Category name
+    # Owner. NULL only for legacy categories no user's data referenced; those are hidden from everyone
+    user_id = Column(Integer, ForeignKey("users.user_id"), nullable=True, index=True)
     budgets = relationship("Budget", back_populates="category")
 
     # Relationship with expenses
