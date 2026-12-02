@@ -74,7 +74,9 @@ def _detect_intent(query: str) -> IntentType:
         return IntentType.compare_months
     if has('anomaly', 'anomalies', 'unusual', 'weird', 'strange', 'outlier', 'outliers', 'suspicious'):
         return IntentType.detect_anomalies
-    if has('over budget', 'budget status', 'budget check', 'check my budget', 'budget progress', 'on track'):
+    # "am i over my budget" / "did i go over budget" ask for status, not tips
+    asks_status = re.search(r'\b(am i|did i|have i|was i)\b.*\bbudget\b', query) and not has('suggest', 'recommend', 'should')
+    if asks_status or has('over budget', 'budget status', 'budget check', 'check my budget', 'budget progress', 'on track'):
         return IntentType.budget_check
     if has('suggest budget', 'recommend budget', 'budget recommendation', 'what should my budget', 'how much should i budget', 'set a budget'):
         return IntentType.suggest_budget

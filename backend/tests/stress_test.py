@@ -663,6 +663,56 @@ MESSY = [  # (query, intent, category, month or None)
     ("who won the game last night", UNK, None, None),
 ]
 
+MESSY += [  # second round: unseen typos, everyday-word typos and budget wording
+    ("how much did i spned on food", IntentType.monthly_total, "food", None),
+    ("hwo much on entertainment this month", IntentType.monthly_total, "entertainment", _M),
+    ("utiliteis last month", IntentType.monthly_total, "utilities", _LM),
+    ("transporation spending in june", IntentType.monthly_total, "transportation", 6),
+    ("how much did i spend in agust", IntentType.monthly_total, None, 8),
+    ("how much did i spend in januray", IntentType.monthly_total, None, 1),
+    ("show me my spendng trend", IntentType.spending_trend, None, None),
+    ("comapre this month and last month", IntentType.compare_months, None, None),
+    ("forecst next month", IntentType.forecast, None, None),
+    ("am i ovr budget", IntentType.budget_check, None, None),
+    ("any suspicous charges", IntentType.detect_anomalies, None, None),
+    ("whats my higest expense", IntentType.highest_expense, None, None),
+    ("i spent $12 on cofee", IntentType.create_expense, None, None),
+    ("howmuch on shopping lastmonth", IntentType.monthly_total, "shopping", _LM),
+    ("foodthis month", IntentType.monthly_total, "food", _M),
+    ("spendingtrendover6months", IntentType.spending_trend, None, None),
+    ("checkmybudget", IntentType.budget_check, None, None),
+    ("compareseptemberandoctober", IntentType.compare_months, None, None),
+    ("biggestexpensethismonth", IntentType.highest_expense, None, None),
+    ("howmuchdidispendinnovember", IntentType.monthly_total, None, 11),
+    ("how much on pharmacy this month", IntentType.monthly_total, None, _M),
+    ("spent at walmart this month", IntentType.monthly_total, None, _M),
+    ("whats up", UNK, None, None),
+    ("good morning", UNK, None, None),
+    ("am i ovr my budget", IntentType.budget_check, None, None),
+    ("did i go ovr budget this month", IntentType.budget_check, None, None),
+    ("how much did i spend lst month", IntentType.monthly_total, None, _LM),
+    ("how much on food thsi month", IntentType.monthly_total, "food", _M),
+    ("how much did i spend ths month", IntentType.monthly_total, None, _M),
+    ("i payed $30 for gas", IntentType.create_expense, None, None),
+    ("i spnet $8 on lunch", IntentType.create_expense, None, None),
+    ("how much did i spend on helth", IntentType.monthly_total, "health", None),
+    ("shoping last month", IntentType.monthly_total, "shopping", _LM),
+    ("compare octobr and novembr", IntentType.compare_months, None, None),
+    ("whats my bigggest expense", IntentType.highest_expense, None, None),
+    ("categroy breakdwon this month", IntentType.category_breakdown, None, _M),
+    ("spending trend ovr 3 months", IntentType.spending_trend, None, None),
+    ("am i on trak with my budget", IntentType.budget_check, None, None),
+    ("how much monney did i spend", IntentType.monthly_total, None, None),
+    ("budgetstatus", IntentType.budget_check, None, None),
+    ("ovrbudget", IntentType.budget_check, None, None),
+    ("how mch did i spend this month", IntentType.monthly_total, None, _M),
+    ("what did i spend on entertanment last mnth", IntentType.monthly_total, "entertainment", _LM),
+    ("nxt month forecast", IntentType.forecast, None, None),
+    ("am i over my budget", IntentType.budget_check, None, None),
+    ("what should my budget be", IntentType.suggest_budget, None, None),
+    ("how can i stay under budget", IntentType.budget_suggestions, None, None),
+]
+
 @case("messy questions")
 def _():
     for q, intent, cat, month in MESSY:
@@ -676,6 +726,10 @@ def _():
     check("unknown reply", "didn't catch that" in r.response and r.execution_status == "failed", r.response)
     _, r = ask("i spnt $20 on lunch")
     check("typo expense amount", r.data and r.data.get("amount") == 20.0, r.response)
+    p = parse_intent("how mch did i spend this month")
+    check("mch isn't march", p.time and p.time.month == NOW.month, p.time)
+    _, r = ask("i payed $30 for gas")
+    check("payed expense amount", r.data and r.data.get("amount") == 30.0, r.response)
 
 # ---------------------------------------------------------------- report
 print(f"\n{PASSES} checks passed, {len(FAILS)} failed\n")
