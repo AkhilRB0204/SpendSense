@@ -806,7 +806,7 @@ def _():
                               period VARCHAR, start_date DATETIME, end_date DATETIME, is_active INTEGER,
                               alert_threshold FLOAT, created_at DATETIME, updated_at DATETIME, deleted_at DATETIME);
         INSERT INTO users VALUES (1,'a','a@x','p',NULL), (2,'b','b@x','p',NULL), (3,'c','c@x','p',NULL);
-        INSERT INTO categories VALUES (10,'Food'), (11,'Rent'), (12,'Unused');
+        INSERT INTO categories VALUES (10,'Food'), (11,'Gym'), (12,'Unused');
         INSERT INTO expenses (expense_id,user_id,category_id,amount) VALUES (1,1,10,5), (2,2,10,7), (3,1,11,900);
         INSERT INTO budgets (budget_id,user_id,category_id,amount) VALUES (1,3,10,100);
     """)
@@ -822,7 +822,7 @@ def _():
         JOIN categories c ON c.category_id = e.category_id""") == [(1,), (1,), (1,)], q("SELECT * FROM expenses"))
     check("budget repointed to own Food", q("""SELECT c.user_id FROM budgets b
         JOIN categories c ON c.category_id = b.category_id""") == [(3,)], q("SELECT * FROM budgets"))
-    check("Rent goes to its only user", q("SELECT user_id FROM categories WHERE name='Rent'") == [(1,)], "")
+    check("Gym goes to its only user", q("SELECT user_id FROM categories WHERE name='Gym'") == [(1,)], "")
     check("unused category hidden, not deleted", q("SELECT user_id FROM categories WHERE name='Unused'") == [(None,)], "")
     check("defaults added once per user", q("""SELECT COUNT(*) FROM categories WHERE name='Shopping'""") == [(3,)], "")
     check("old unique index dropped", not q("SELECT 1 FROM sqlite_master WHERE name='ix_categories_name'"), "")
@@ -1040,6 +1040,54 @@ def _():
     with frozen(datetime(2028, 3, 5, 12, 0)):
         leap = summary(2, 2028)
         check("past leap February: 29 days", leap["days_elapsed"] == 29 and leap["average_per_day"] == 2.0, leap)
+
+# ---------------------------------------------------------------- 17. first-time experience
+@case("new users get the default categories")
+def _():
+    signup("defaults@test.com"); h = login("defaults@test.com")
+    names = set(cats_for(h))
+    want = {"Food", "Rent", "Transportation", "Utilities", "Entertainment", "Shopping", "Health"}
+    check("seven defaults including Rent", names == want, names)
+
+@case("ISO dates accepted alongside MM/DD/YYYY")
+def _():
+    signup("iso@test.com"); h = login("iso@test.com"); c = cats_for(h)
+    def add(date):
+        return client.post("/expenses", json={"category_id": c["Food"], "amount": 5, "description": "d", "created_at": date}, headers=h)
+    for date, want in [("2026-11-05", "2026-11-05T00:00:00"), ("11/05/2026", "2026-11-05T00:00:00"), (" 2026-01-31 ", "2026-01-31T00:00:00")]:
+        r = add(date)
+        check(f"accept {date!r}", r.status_code == 200 and r.json()["expense_date"] == want, r.text[:150])
+    for date in ["2026-13-01", "2026/11/05", "11-05-2026", "2026-11-05T10:00", "", 20261105]:
+        r = add(date)
+        msg = " ".join(d.get("msg", "") for d in r.json().get("detail", [])) if r.status_code == 422 else ""
+        check(f"reject {date!r}", r.status_code == 422 and "YYYY-MM-DD" in msg, f"{r.status_code} {msg or r.text[:120]}")
+    r = client.post("/budgets", json={"amount": 100, "start_date": "2026-11-01", "end_date": "2026-12-31"}, headers=h)
+    check("budget accepts ISO start/end", r.status_code == 200 and r.json()["start_date"] == "2026-11-01T00:00:00"
+          and r.json()["end_date"] == "2026-12-31T00:00:00", r.text[:200])
+
+@case("editing an expense keeps or changes its date")
+def _():
+    h = login("iso@test.com"); c = cats_for(h)
+    e = client.post("/expenses", json={"category_id": c["Food"], "amount": 9.99, "description": "lunch", "created_at": "10/15/2026"}, headers=h).json()
+    r = client.put(f"/expenses/{e['expense_id']}", json={"category_id": c["Shopping"], "amount": 12.5, "description": "lunch + tip"}, headers=h)
+    check("edit without a date keeps the date", r.status_code == 200 and r.json()["expense_date"] == "2026-10-15T00:00:00"
+          and r.json()["amount"] == 12.5 and r.json()["category_id"] == c["Shopping"], r.text[:200])
+    r = client.put(f"/expenses/{e['expense_id']}", json={"category_id": c["Food"], "amount": 12.5, "description": "lunch", "created_at": "10/16/2026"}, headers=h)
+    check("edit with a date moves it", r.status_code == 200 and r.json()["expense_date"] == "2026-10-16T00:00:00", r.text[:200])
+    r = client.put(f"/expenses/{e['expense_id']}", json={"category_id": c["Food"], "amount": 12.5, "description": "lunch", "created_at": "2026-10-17"}, headers=h)
+    check("edit with an ISO date", r.status_code == 200 and r.json()["expense_date"] == "2026-10-17T00:00:00", r.text[:200])
+
+@case("Rent is understood by the AI")
+def _():
+    for q, want in [("I spent $1200 on rent", "rent"), ("I paid $900 to my landlord", "rent"),
+                    ("I paid $60 for the electric bill", "utilities"), ("I spent $5 on currency exchange", None),
+                    ("I spent $12 on lunches", "food")]:
+        _, r = ask(q)
+        check(f"suggested category {q!r}", r.data and r.data.get("suggested_category") == want, r.data)
+    for q, want in [("how much did i spend on rent this month", "rent"), ("how much on rnet last month", "rent"),
+                    ("spending for the rest of the month", None)]:
+        p = parse_intent(q)
+        check(f"category {q!r}", p.category == want, p.category)
 
 # ---------------------------------------------------------------- report
 print(f"\n{PASSES} checks passed, {len(FAILS)} failed\n")

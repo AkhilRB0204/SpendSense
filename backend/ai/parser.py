@@ -18,7 +18,7 @@ All it does is figure out what the user is asking for and pull out
 useful pieces like intent, time, and category.
 """
 
-CATEGORIES = ['food', 'entertainment', 'utilities', 'transportation', 'health', 'shopping']
+CATEGORIES = ['food', 'rent', 'entertainment', 'utilities', 'transportation', 'health', 'shopping']
 
 # Evidence that a question is about spending even when no specific intent matched
 SPENDING_WORDS = r'\b(spend|spent|spending|spends|total|cost|costs|expense|expenses|money|much|paid|bought|budget)\b'

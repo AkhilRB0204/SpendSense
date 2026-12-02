@@ -728,13 +728,15 @@ def create_expense_from_nl(parsed_intent: ParsedIntent, db: Session, user_id: in
         'entertainment':  ['movie', 'netflix', 'spotify', 'game', 'entertainment', 'concert', 'bar', 'ticket', 'show', 'youtube', 'disney'],
         'health':         ['doctor', 'pharmacy', 'gym', 'medicine', 'health', 'medical', 'dentist', 'workout', 'vitamin'],
         'shopping':       ['amazon', 'clothes', 'shopping', 'store', 'mall', 'clothing', 'shoes', 'bag', 'online'],
-        'utilities':      ['electricity', 'water', 'internet', 'phone', 'bill', 'utility', 'rent', 'insurance', 'subscription'],
+        'rent':           ['rent', 'landlord', 'lease'],
+        'utilities':      ['electricity', 'water', 'internet', 'phone', 'bill', 'utility', 'insurance', 'subscription'],
     }
 
     detected_category = None
     q_lower = query.lower()
     for cat, keywords in CATEGORY_KEYWORDS.items():
-        if any(kw in q_lower for kw in keywords):
+        # keyword must start a word: "rent"/"rental" yes, "current"/"parent" no; "eat" isn't in "theater"
+        if any(re.search(rf'\b{kw}', q_lower) for kw in keywords):
             detected_category = cat
             break
 

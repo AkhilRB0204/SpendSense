@@ -203,7 +203,9 @@ def update_expense_endpoint(
         expense_id,
         amount=expense_update.amount,
         description=expense_update.description,
-        category_id=expense_update.category_id
+        category_id=expense_update.category_id,
+        # created_at defaults to "now" when left out; only move the date if the client sent one
+        expense_date=expense_update.created_at if "created_at" in expense_update.model_fields_set else None
     )
     if not updated_expense:
         raise HTTPException(status_code=404, detail="Expense not found")

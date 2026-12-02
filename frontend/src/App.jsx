@@ -6,7 +6,7 @@ import {
 import {
   DollarSign, TrendingUp, Calendar, CreditCard, MessageCircle,
   PlusCircle, Target, Menu, X, LogOut, Send, Trash2, Download,
-  Search, ChevronLeft, ChevronRight, AlertTriangle, Bookmark, Check
+  Search, ChevronLeft, ChevronRight, AlertTriangle, Bookmark, Check, Pencil
 } from 'lucide-react';
 import { readError } from './services/api';
 import { formatCurrency } from './utils/format';
@@ -93,6 +93,16 @@ async function createExpense(category_id, amount, description, created_at) {
     method: 'POST', headers: getAuthHeaders(), body: JSON.stringify(body)
   }));
   if (!response.ok) throw new Error(await readError(response, 'Failed to create expense'));
+  return await response.json();
+}
+
+async function updateExpense(expenseId, category_id, amount, description, created_at) {
+  const body = { category_id, amount, description };
+  if (created_at) body.created_at = created_at;  // left out: the server keeps the current date
+  const response = handle401(await fetch(`${API_BASE}/expenses/${expenseId}`, {
+    method: 'PUT', headers: getAuthHeaders(), body: JSON.stringify(body)
+  }));
+  if (!response.ok) throw new Error(await readError(response, 'Failed to update expense'));
   return await response.json();
 }
 
@@ -322,6 +332,77 @@ function PageError({ message, onDismiss }) {
   );
 }
 
+function FormWarning({ message }) {
+  if (!message) return null;
+  return (
+    <div role="alert" className="flex items-start gap-2 p-3 rounded-lg text-sm bg-yellow-50 text-yellow-800 border border-yellow-200">
+      <AlertTriangle className="w-4 h-4 mt-0.5 flex-shrink-0" /><span>{message}</span>
+    </div>
+  );
+}
+
+// "+ New" next to a category dropdown: an inline name box instead of a browser prompt.
+// onCreated receives the new category so the form can select it.
+function NewCategoryInput({ onCreated }) {
+  const [open, setOpen]     = useState(false);
+  const [name, setName]     = useState('');
+  const [error, setError]   = useState('');
+  const [saving, setSaving] = useState(false);
+
+  const close = () => { setOpen(false); setName(''); setError(''); };
+  const save = async () => {
+    if (!name.trim()) { setError('Enter a name'); return; }
+    setSaving(true);
+    try { onCreated(await createCategory(name.trim())); close(); }
+    catch (err) { setError(err.message); }
+    finally { setSaving(false); }
+  };
+
+  if (!open) return (
+    <button type="button" onClick={() => setOpen(true)}
+      className="px-3 py-2 bg-indigo-100 text-indigo-700 rounded-lg hover:bg-indigo-200 font-medium text-sm whitespace-nowrap">
+      + New
+    </button>
+  );
+  return (
+    <div className="w-full space-y-1">
+      <div className="flex gap-2">
+        <input autoFocus type="text" value={name} placeholder="New category name"
+          onChange={e => { setName(e.target.value); setError(''); }}
+          // Enter adds the category; it mustn't submit the expense/budget form around it
+          onKeyDown={e => { if (e.key === 'Enter') { e.preventDefault(); save(); } if (e.key === 'Escape') close(); }}
+          className="flex-1 min-w-0 px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-indigo-500 text-sm" />
+        <button type="button" onClick={save} disabled={saving}
+          className="px-3 py-2 bg-indigo-600 text-white rounded-lg hover:bg-indigo-700 text-sm disabled:opacity-50">Add</button>
+        <button type="button" onClick={close} aria-label="Cancel new category"
+          className="px-2 py-2 text-gray-400 hover:text-gray-700"><X className="w-4 h-4" /></button>
+      </div>
+      {error && <p className="text-xs text-red-600">{error}</p>}
+    </div>
+  );
+}
+
+// "2026-12-01T09:00:00" -> "12/01/2026", for pre-filling the date field
+function toFormDate(iso) {
+  if (!iso) return '';
+  const [y, m, d] = iso.slice(0, 10).split('-');
+  return `${m}/${d}/${y}`;
+}
+
+// Things worth a second look before saving an expense; '' when there's nothing to warn about
+const LARGE_AMOUNT = 10000;
+function expenseWarning(amount, dateText) {
+  const warnings = [];
+  if (parseFloat(amount) > LARGE_AMOUNT) warnings.push(`${formatCurrency(amount)} is over ${formatCurrency(LARGE_AMOUNT, { whole: true })}.`);
+  const m = /^(\d{1,2})\/(\d{1,2})\/(\d{4})$/.exec(dateText.trim());
+  if (m) {
+    const date = new Date(Number(m[3]), Number(m[1]) - 1, Number(m[2]));
+    const endOfToday = new Date(); endOfToday.setHours(23, 59, 59, 999);
+    if (date > endOfToday) warnings.push(`${dateText.trim()} is in the future.`);
+  }
+  return warnings.length ? `Are you sure? ${warnings.join(' ')}` : '';
+}
+
 // ── Auth ───────────────────────────────────────────────────────────────────
 
 function AuthPage({ onLogin }) {
@@ -345,8 +426,9 @@ function AuthPage({ onLogin }) {
         const v = validatePassword(formData.password);
         if (!v.valid) { setPasswordErrors(v.errors); setLoading(false); return; }
         await register(formData.name, formData.email, formData.password);
-        setIsLogin(true);
-        setError('Account created! Please login.');
+        // Signed up: log straight in instead of asking for the same details again
+        await login(formData.email, formData.password);
+        onLogin(await getCurrentUser());
       }
     } catch (err) { setError(err.message || 'An error occurred'); }
     finally { setLoading(false); }
@@ -597,14 +679,27 @@ function Expenses({ user }) {
   const [filterCat, setFilterCat]   = useState('');
   const [templates, setTemplates]   = useState(getTemplates());
   const [showTemplates, setShowTemplates] = useState(false);
-  const [formData, setFormData]     = useState({ category_id: '', amount: '', description: '', created_at: '' });
-  const [formError, setFormError]   = useState('');   // shown in the add-expense modal
+  const emptyForm = { category_id: '', amount: '', description: '', created_at: '' };
+  const [formData, setFormData]     = useState(emptyForm);
+  const [editingId, setEditingId]   = useState(null);  // expense being edited; null = adding
+  const [formError, setFormError]   = useState('');   // shown in the expense modal
+  const [warning, setWarning]       = useState('');   // "Are you sure?" before saving; a second click saves
   const [pageError, setPageError]   = useState('');   // delete / template failures
 
-  // Editing any field clears the form's error
-  const setField = (field, value) => { setFormData(f => ({ ...f, [field]: value })); setFormError(''); };
-  const openModal = () => { setFormError(''); setShowAddModal(true); };
-  const closeModal = () => { setFormError(''); setShowAddModal(false); };
+  // Editing any field clears the form's error and warning
+  const setField = (field, value) => { setFormData(f => ({ ...f, [field]: value })); setFormError(''); setWarning(''); };
+  const openModal = () => { setEditingId(null); setFormData(emptyForm); setFormError(''); setWarning(''); setShowAddModal(true); };
+  const openEdit = (expense) => {
+    setEditingId(expense.expense_id);
+    setFormData({
+      category_id: String(expense.category_id),
+      amount: String(expense.amount),
+      description: expense.description,
+      created_at: toFormDate(expense.expense_date),
+    });
+    setFormError(''); setWarning(''); setShowAddModal(true);
+  };
+  const closeModal = () => { setFormError(''); setWarning(''); setEditingId(null); setShowAddModal(false); };
 
   useEffect(() => { loadData(); }, []);
 
@@ -627,12 +722,19 @@ function Expenses({ user }) {
 
   const handleSubmit = async (e) => {
     e.preventDefault();
+    // First click on a large amount or future date only warns; clicking "Save anyway" saves
+    if (!warning) {
+      const w = expenseWarning(formData.amount, formData.created_at);
+      if (w) { setWarning(w); return; }
+    }
+    const args = [parseInt(formData.category_id), parseFloat(formData.amount), formData.description, formData.created_at || undefined];
     try {
-      await createExpense(parseInt(formData.category_id), parseFloat(formData.amount), formData.description, formData.created_at || undefined);
+      if (editingId) await updateExpense(editingId, ...args);
+      else await createExpense(...args);
       closeModal();
-      setFormData({ category_id: '', amount: '', description: '', created_at: '' });
+      setFormData(emptyForm);
       loadData();
-    } catch (err) { setFormError(err.message); }
+    } catch (err) { setWarning(''); setFormError(err.message); }
   };
 
   const handleDelete = async (id) => {
@@ -662,12 +764,10 @@ function Expenses({ user }) {
     setTemplates(t);
   };
 
-  const addNewCategory = async () => {
-    const name = prompt('New category name:');
-    if (!name?.trim()) return;
-    setFormError('');
-    try { await createCategory(name.trim()); const c = await fetchCategories(); setCategories(c); }
-    catch (err) { setFormError(err.message || 'Failed to create category'); }
+  // New category from the inline "+ New" box: add it to the list and select it
+  const onCategoryCreated = (cat) => {
+    setCategories(cs => [...cs, cat].sort((a, b) => a.name.localeCompare(b.name)));
+    setField('category_id', String(cat.category_id));
   };
 
   return (
@@ -763,6 +863,10 @@ function Expenses({ user }) {
                         {formatCurrency(expense.amount)}
                       </td>
                       <td className="px-6 py-4 whitespace-nowrap flex items-center gap-3">
+                        <button onClick={() => openEdit(expense)} title="Edit"
+                          className="text-indigo-400 hover:text-indigo-700 transition">
+                          <Pencil className="w-4 h-4" />
+                        </button>
                         <button onClick={() => saveAsTemplate(expense)} title="Save as template"
                           className="text-purple-400 hover:text-purple-700 transition">
                           <Bookmark className="w-4 h-4" />
@@ -791,20 +895,17 @@ function Expenses({ user }) {
       {showAddModal && (
         <div className="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center p-4 z-50">
           <div className="bg-white rounded-xl p-6 w-full max-w-md">
-            <h2 className="text-xl font-bold text-gray-900 mb-4">Add New Expense</h2>
+            <h2 className="text-xl font-bold text-gray-900 mb-4">{editingId ? 'Edit Expense' : 'Add New Expense'}</h2>
             <form onSubmit={handleSubmit} className="space-y-4">
               <div>
                 <label className="block text-sm font-medium text-gray-700 mb-1">Category</label>
-                <div className="flex gap-2">
+                <div className="flex flex-wrap gap-2">
                   <select value={formData.category_id} onChange={e => setField('category_id', e.target.value)}
-                    className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-indigo-500" required>
+                    className="flex-1 min-w-0 px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-indigo-500" required>
                     <option value="">Select category</option>
                     {categories.map(c => <option key={c.category_id} value={c.category_id}>{c.name}</option>)}
                   </select>
-                  <button type="button" onClick={addNewCategory}
-                    className="px-3 py-2 bg-indigo-100 text-indigo-700 rounded-lg hover:bg-indigo-200 font-medium text-sm whitespace-nowrap">
-                    + New
-                  </button>
+                  <NewCategoryInput onCreated={onCategoryCreated} />
                 </div>
               </div>
               <div>
@@ -820,17 +921,22 @@ function Expenses({ user }) {
                   className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-indigo-500" required />
               </div>
               <div>
-                <label className="block text-sm font-medium text-gray-700 mb-1">Date (MM/DD/YYYY) — optional</label>
+                <label className="block text-sm font-medium text-gray-700 mb-1">
+                  Date (MM/DD/YYYY){editingId ? '' : ' — optional'}
+                </label>
                 <input type="text" placeholder="01/13/2026" value={formData.created_at}
                   onChange={e => setField('created_at', e.target.value)}
                   className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-indigo-500" />
               </div>
+              <FormWarning message={warning} />
               <FormError message={formError} />
               <div className="flex gap-3 pt-2">
                 <button type="button" onClick={closeModal}
                   className="flex-1 px-4 py-2 border border-gray-300 rounded-lg hover:bg-gray-50">Cancel</button>
                 <button type="submit"
-                  className="flex-1 px-4 py-2 bg-indigo-600 text-white rounded-lg hover:bg-indigo-700">Add Expense</button>
+                  className="flex-1 px-4 py-2 bg-indigo-600 text-white rounded-lg hover:bg-indigo-700">
+                  {warning ? 'Save anyway' : editingId ? 'Save Changes' : 'Add Expense'}
+                </button>
               </div>
             </form>
           </div>
@@ -882,12 +988,10 @@ function Budgets({ user }) {
     try { await deleteBudget(id); loadData(); } catch (err) { setPageError(err.message); }
   };
 
-  const addNewCategory = async () => {
-    const name = prompt('New category name:');
-    if (!name?.trim()) return;
-    setFormError('');
-    try { await createCategory(name.trim()); const c = await fetchCategories(); setCategories(c); }
-    catch (err) { setFormError(err.message || 'Failed to create category'); }
+  // New category from the inline "+ New" box: add it to the list and select it
+  const onCategoryCreated = (cat) => {
+    setCategories(cs => [...cs, cat].sort((a, b) => a.name.localeCompare(b.name)));
+    setField('category_id', String(cat.category_id));
   };
 
   return (
@@ -974,16 +1078,13 @@ function Budgets({ user }) {
             <form onSubmit={handleSubmit} className="space-y-4">
               <div>
                 <label className="block text-sm font-medium text-gray-700 mb-1">Category (empty = overall)</label>
-                <div className="flex gap-2">
+                <div className="flex flex-wrap gap-2">
                   <select value={formData.category_id} onChange={e => setField('category_id', e.target.value)}
-                    className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-indigo-500">
+                    className="flex-1 min-w-0 px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-indigo-500">
                     <option value="">Overall Budget</option>
                     {categories.map(c => <option key={c.category_id} value={c.category_id}>{c.name}</option>)}
                   </select>
-                  <button type="button" onClick={addNewCategory}
-                    className="px-3 py-2 bg-indigo-100 text-indigo-700 rounded-lg hover:bg-indigo-200 font-medium text-sm whitespace-nowrap">
-                    + New
-                  </button>
+                  <NewCategoryInput onCreated={onCategoryCreated} />
                 </div>
               </div>
               <div>

@@ -66,7 +66,7 @@ def verify_user_credentials(db: Session, email: str, password: str):
 #  CATEGORIES 
 
 # Every new user starts with these, so the expense form and AI chat have categories to match
-DEFAULT_CATEGORIES = ['Food', 'Shopping', 'Entertainment', 'Utilities', 'Transportation', 'Health']
+DEFAULT_CATEGORIES = ['Food', 'Rent', 'Transportation', 'Utilities', 'Entertainment', 'Shopping', 'Health']
 
 def get_category_by_name(db: Session, name: str, user_id: int):
     # Retrieve one of the user's categories by name (case-insensitive)
@@ -131,7 +131,8 @@ def get_expense_by_id(db: Session, expense_id: int):
         models.Expense.deleted_at.is_(None)
     ).first()
 
-def update_expense(db: Session, expense_id: int, amount: float = None, description: str = None, category_id: int = None):
+def update_expense(db: Session, expense_id: int, amount: float = None, description: str = None, category_id: int = None,
+                   expense_date: datetime = None):
     # Update expense details
     expense = get_expense_by_id(db, expense_id)
     if not expense:
@@ -142,6 +143,8 @@ def update_expense(db: Session, expense_id: int, amount: float = None, descripti
         expense.description = description
     if category_id is not None:
         expense.category_id = category_id
+    if expense_date is not None:
+        expense.expense_date = expense_date
     db.commit()
     db.refresh(expense)
     return expense

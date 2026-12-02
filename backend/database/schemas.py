@@ -16,6 +16,19 @@ def _to_cents(v: Decimal) -> Decimal:
         raise ValueError("Amount can have at most 2 decimal places")
     return v.quantize(Decimal("0.01"))
 
+# Dates arrive as MM/DD/YYYY (what the app's forms use) or ISO YYYY-MM-DD (API clients).
+# Both parse to midnight, which the budget start-date migration relies on.
+DATE_FORMATS = ("%m/%d/%Y", "%Y-%m-%d")
+
+def parse_user_date(v) -> datetime:
+    if isinstance(v, str):
+        for fmt in DATE_FORMATS:
+            try:
+                return datetime.strptime(v.strip(), fmt)
+            except ValueError:
+                pass
+    raise ValueError("Date must be MM/DD/YYYY or YYYY-MM-DD, e.g., 12/15/2025 or 2025-12-15")
+
 MoneyIn = Annotated[Decimal, AfterValidator(_to_cents)]
 # Pydantic writes Decimal as a JSON string by default; the frontend expects a number.
 # A 2-decimal value converts to float without losing a cent.
@@ -83,11 +96,7 @@ class ExpenseCreate(BaseModel):
             return datetime.utcnow()
         if isinstance(v, datetime):
             return v
-        try:
-            # Parse MM/DD/YYYY format
-            return datetime.strptime(v, "%m/%d/%Y")
-        except ValueError:
-            raise ValueError("Date must be in MM/DD/YYYY format, e.g., 12/15/2025")
+        return parse_user_date(v)
 
 
 
@@ -195,11 +204,7 @@ class BudgetCreate(BaseModel):
             return None
         if isinstance(v, datetime):
             return v
-        try:
-            # Parse MM/DD/YYYY format
-            return datetime.strptime(v, "%m/%d/%Y")
-        except ValueError:
-            raise ValueError("Date must be in MM/DD/YYYY format, e.g., 12/15/2025")
+        return parse_user_date(v)
 
 
 class BudgetUpdate(BaseModel):

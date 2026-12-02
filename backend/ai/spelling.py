@@ -16,7 +16,7 @@ must keep the first letter, so ordinary words like "doctor" aren't turned into "
 MONTHS = ['january', 'february', 'march', 'april', 'may', 'june', 'july', 'august',
           'september', 'october', 'november', 'december']
 
-CATEGORIES = ['food', 'entertainment', 'utilities', 'transportation', 'health', 'shopping']
+CATEGORIES = ['food', 'rent', 'entertainment', 'utilities', 'transportation', 'health', 'shopping']
 
 # Words the parser looks for; misspellings get corrected to these
 KEYWORDS = set(MONTHS) | set(CATEGORIES) | {
@@ -38,6 +38,7 @@ FILLER = {
     'tell', 'go', 'goes', 'vs', 'per', 'each', 'by', 'can', 'could', 'will', 'it', 'be', 'up',
     'out', 'back', 'cut', 'help', 'set', 'log', 'add', 'top', 'so', 'far', 'with', 'from', 'at',
     'that', 'you', 'we', 'your', 'our', 'there', 'all', 'about',
+    'rest',  # "the rest of the month" must not be corrected to "rent"
 }
 
 VOCAB = KEYWORDS | FILLER
