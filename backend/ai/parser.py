@@ -3,6 +3,7 @@ from datetime import datetime, timedelta
 from typing import Optional
 from .intents import identify_intent, identify_query_type
 from .schemas import ParsedIntent, IntentType, TimeRange, QueryType
+from .spelling import clean_query
 
 """
 This file handles turning a user's natural language query into something
@@ -19,6 +20,9 @@ useful pieces like intent, time, and category.
 
 CATEGORIES = ['food', 'entertainment', 'utilities', 'transportation', 'health', 'shopping']
 
+# Evidence that a question is about spending even when no specific intent matched
+SPENDING_WORDS = r'\b(spend|spent|spending|spends|total|cost|costs|expense|expenses|money|much|paid|bought|budget)\b'
+
 # Month names; "may" only counts when it isn't the verb ("how much may I spend")
 MONTH_PATTERN = r'\b(january|february|march|april|may(?!\s+(?:i|we|you)\b)|june|july|august|september|october|november|december)\b'
 
@@ -26,11 +30,15 @@ def parse_intent(query: str) -> ParsedIntent:
     """
     Parse the user's query and return a structured ParsedIntent object.
     """
-    normalized_query = _normalize_query(query)
+    normalized_query = clean_query(_normalize_query(query))
     intent = _detect_intent(normalized_query)
     time_range = _extract_time(normalized_query)
     category = _extract_category(normalized_query)
     filters = _extract_filters(normalized_query)
+
+    # Nothing recognized: say so instead of falling back to a spending total
+    if intent == IntentType.monthly_total and not (time_range or category or re.search(SPENDING_WORDS, normalized_query)):
+        intent = IntentType.unknown
 
     return ParsedIntent(
         intent=intent,
@@ -135,9 +143,9 @@ def _extract_filters(query: str) -> Optional[dict]:
 def _extract_category(query: str) -> Optional[str]:
     "Extract category information from the query."
 
-    categories = ['food', 'entertainment', 'utilities', 'transportation', 'health', 'shopping']
-    for category in categories:
-        if category in query:
+    # Whole words only, so "seafood" isn't food and "healthy" isn't health
+    for category in CATEGORIES:
+        if re.search(rf'\b{category}\b', query):
             return category
     return None
 

@@ -22,7 +22,17 @@ def process_ai_query(parsed_intent: ParsedIntent, db: Session, user_id: int) -> 
     """Process the AI query based on the parsed intent and return an appropriate response."""
     try:
 
-        if parsed_intent.intent == IntentType.advice:
+        if parsed_intent.intent == IntentType.unknown:
+            return AIResponse(
+                response=(
+                    "Sorry, I didn't catch that. Try something like "
+                    "\"How much did I spend on food this month?\", \"Show my spending trend\" "
+                    "or \"I spent $20 on lunch\"."
+                ),
+                execution_status="failed"
+            )
+
+        elif parsed_intent.intent == IntentType.advice:
             return generate_personalized_advice(db, user_id)
 
         elif parsed_intent.intent == IntentType.monthly_total:

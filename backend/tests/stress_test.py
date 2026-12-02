@@ -596,6 +596,87 @@ def _():
         _, r = ask("forecast over 2 months", BD)
         check("forecast keeps start of first month", r.data and r.data["historical_spending"] == [110, 11000, 100000], r.response)
 
+# ---------------------------------------------------------------- 12. misspelled, run-together and off-topic questions
+_M = NOW.month
+_LM = months_ago(1).month
+UNK = IntentType.unknown
+MESSY = [  # (query, intent, category, month or None)
+    ("how much did i spend on fod this month", IntentType.monthly_total, "food", _M),
+    ("how much did i spend on foood this month", IntentType.monthly_total, "food", _M),
+    ("how much on shoping this month", IntentType.monthly_total, "shopping", _M),
+    ("entertainmnt spending this month", IntentType.monthly_total, "entertainment", _M),
+    ("how much on utilites this month", IntentType.monthly_total, "utilities", _M),
+    ("transportaion costs this month", IntentType.monthly_total, "transportation", _M),
+    ("how much did i spend in octobr", IntentType.monthly_total, None, 10),
+    ("how much did i spend in febuary", IntentType.monthly_total, None, 2),
+    ("show my spending trnd", IntentType.spending_trend, None, None),
+    ("categroy breakdown", IntentType.category_breakdown, None, None),
+    ("compair this month and last month", IntentType.compare_months, None, None),
+    ("forcast my spending", IntentType.forecast, None, None),
+    ("am i over budjet", IntentType.budget_check, None, None),
+    ("any unusal transactions", IntentType.detect_anomalies, None, None),
+    ("whats my bigest expense", IntentType.highest_expense, None, None),
+    ("give me some advise", IntentType.advice, None, None),
+    ("i spnt $20 on lunch", IntentType.create_expense, None, None),
+    ("howmuch did i spend on food this month", IntentType.monthly_total, "food", _M),
+    ("how much did i spend on food thismonth", IntentType.monthly_total, "food", _M),
+    ("how much did i spend lastmonth", IntentType.monthly_total, None, _LM),
+    ("spendingtrend", IntentType.spending_trend, None, None),
+    ("categorybreakdown", IntentType.category_breakdown, None, None),
+    ("am i overbudget", IntentType.budget_check, None, None),
+    ("whatsmybiggestexpense", IntentType.highest_expense, None, None),
+    ("compare thismonth vs lastmonth", IntentType.compare_months, None, None),
+    ("ispent $20 on lunch", IntentType.create_expense, None, None),
+    ("foodspending this month", IntentType.monthly_total, "food", _M),
+    ("howmuchdidispendonfood", IntentType.monthly_total, "food", None),
+    ("how much in october2026", IntentType.monthly_total, None, 10),
+    ("how much did i spend on seafood this month", IntentType.monthly_total, None, _M),
+    ("how much on healthy snacks this month", IntentType.monthly_total, None, _M),
+    ("how mutch did i spend on fodd", IntentType.monthly_total, "food", None),
+    ("shoppping this month", IntentType.monthly_total, "shopping", _M),
+    ("entertianment costs last month", IntentType.monthly_total, "entertainment", _LM),
+    ("how much did i spend in novembr", IntentType.monthly_total, None, 11),
+    ("how much did i spend in septmber", IntentType.monthly_total, None, 9),
+    ("spending trned over 6 months", IntentType.spending_trend, None, None),
+    ("compar september and october", IntentType.compare_months, None, None),
+    ("predcit my spending", IntentType.forecast, None, None),
+    ("chek my budget", IntentType.budget_check, None, None),
+    ("anomolies in my spending", IntentType.detect_anomalies, None, None),
+    ("largst expense this month", IntentType.highest_expense, None, None),
+    ("healthspending last month", IntentType.monthly_total, "health", _LM),
+    ("utilitiesthis month", IntentType.monthly_total, "utilities", _M),
+    ("lastmonth food", IntentType.monthly_total, "food", _LM),
+    ("biggestexpense", IntentType.highest_expense, None, None),
+    ("budgetcheck", IntentType.budget_check, None, None),
+    ("tipsto save money", IntentType.budget_suggestions, None, None),
+    ("how much did i spend in decmeber 2025", IntentType.monthly_total, None, 12),
+    ("catagory breakdwon", IntentType.category_breakdown, None, None),
+    # ordinary words that must not be "corrected" into keywords
+    ("how much did i spend on doctor visits", IntentType.monthly_total, None, None),
+    ("how much did i spend at target", IntentType.monthly_total, None, None),
+    # off-topic: admit it instead of answering with a total
+    ("asdfghjkl", UNK, None, None),
+    ("whats the weather like", UNK, None, None),
+    ("hello", UNK, None, None),
+    ("tell me a joke", UNK, None, None),
+    ("qwerty uiop", UNK, None, None),
+    ("who won the game last night", UNK, None, None),
+]
+
+@case("messy questions")
+def _():
+    for q, intent, cat, month in MESSY:
+        p = parse_intent(q)
+        got_m = p.time.month if p.time else None
+        check(f"messy {q!r}", p.intent == intent and p.category == cat and (month is None or got_m == month),
+              f"got intent={p.intent.value} category={p.category} month={got_m}")
+    p = parse_intent("how much did i spend on doctor visits")
+    check("doctor isn't october", p.time is None, p.time)
+    _, r = ask("tell me a joke")
+    check("unknown reply", "didn't catch that" in r.response and r.execution_status == "failed", r.response)
+    _, r = ask("i spnt $20 on lunch")
+    check("typo expense amount", r.data and r.data.get("amount") == 20.0, r.response)
+
 # ---------------------------------------------------------------- report
 print(f"\n{PASSES} checks passed, {len(FAILS)} failed\n")
 for f in FAILS:

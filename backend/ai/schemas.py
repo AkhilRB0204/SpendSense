@@ -55,6 +55,7 @@ class IntentType(str, Enum):
     budget_check = "budget_check"
     suggest_budget = "suggest_budget"
     create_expense = "create_expense"
+    unknown = "unknown"  # query didn't match anything the app can answer
 
 class QueryType(str, Enum):
     summary = "summary"
