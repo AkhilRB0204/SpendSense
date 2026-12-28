@@ -246,7 +246,6 @@ export default function App() {
         {currentPage === 'dashboard' && <Dashboard user={user} />}
         {currentPage === 'expenses'  && <Expenses  user={user} />}
         {currentPage === 'budgets'   && <Budgets   user={user} />}
-        {currentPage === 'bills'     && <Bills />}
         {currentPage === 'import'    && <ImportExpenses />}
         {currentPage === 'ai-chat'   && <AIChat    user={user} />}
       </main>
@@ -262,7 +261,6 @@ function Navigation({ currentPage, setCurrentPage, onLogout, user }) {
     { id: 'dashboard', label: 'Dashboard',    icon: TrendingUp },
     { id: 'expenses',  label: 'Expenses',     icon: DollarSign },
     { id: 'budgets',   label: 'Budgets',      icon: Target },
-    { id: 'bills',     label: 'Bills',        icon: Repeat },
     { id: 'import',    label: 'Import',       icon: Upload },
     { id: 'ai-chat',   label: 'AI Assistant', icon: MessageCircle }
   ];
@@ -1049,19 +1047,6 @@ function Budgets({ user }) {
                   <span className="text-gray-500">Limit</span>
                   <span className="font-semibold text-gray-900">{formatCurrency(budget.budget_amount)}</span>
                 </div>
-                {budget.upcoming_bills > 0 && (
-                  <div className="flex justify-between text-sm">
-                    <span className="text-gray-500">Upcoming bills</span>
-                    <span className={`font-semibold ${budget.projected_over_budget ? 'text-amber-600' : 'text-gray-900'}`}>
-                      {formatCurrency(budget.upcoming_bills)}
-                    </span>
-                  </div>
-                )}
-                {budget.projected_over_budget && !budget.is_over_budget && (
-                  <p className="text-xs text-amber-700">
-                    With upcoming bills you'll reach {formatCurrency(budget.projected_amount)}, over this budget by {formatCurrency(budget.projected_amount - budget.budget_amount)}.
-                  </p>
-                )}
                 <div className="flex justify-between text-sm">
                   <span className="text-gray-500">Remaining</span>
                   <span className={`font-semibold ${budget.remaining_amount < 0 ? 'text-red-600' : 'text-green-600'}`}>
