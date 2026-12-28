@@ -2,7 +2,7 @@ from fastapi import FastAPI, HTTPException, Depends, Query, status
 from fastapi.security import OAuth2PasswordRequestForm
 from sqlalchemy.orm import Session
 from sqlalchemy import func
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, time
 from typing import List
 import os
 from dotenv import load_dotenv
@@ -14,6 +14,7 @@ from slowapi.errors import RateLimitExceeded
 from fastapi import Request
 
 
+import csv_import
 import auth  # Import the module, not individual functions yet
 from database import models, database, schemas, crud
 from database.database import engine, SessionLocal
@@ -223,6 +224,130 @@ def delete_expense_endpoint(
     if expense.user_id != current_user['user_id']:
         raise HTTPException(status_code=403, detail="Not authorized")
     return crud.soft_delete_expense(db, expense_id)
+
+# CSV IMPORT
+# The file is sent as the raw request body (text/csv), read into memory with a hard size cap,
+# parsed, and dropped. It is never written to disk or the database; only the rows the user
+# confirms are saved, as ordinary expenses owned by the logged-in user.
+
+# Per client, like the app's other limits; matches the 20/minute on /ai/query
+IMPORT_RATE_LIMIT = "20/minute"
+
+
+async def _read_csv_body(request: Request) -> bytes:
+    too_big = HTTPException(status_code=413, detail="File is larger than 2 MB")
+    declared = request.headers.get("content-length")
+    if declared and declared.isdigit() and int(declared) > csv_import.MAX_BYTES:
+        raise too_big
+    chunks, total = [], 0
+    async for chunk in request.stream():
+        total += len(chunk)
+        if total > csv_import.MAX_BYTES:
+            raise too_big
+        chunks.append(chunk)
+    return b"".join(chunks)
+
+
+def _read_csv_or_400(raw: bytes):
+    try:
+        return csv_import.read_csv(raw)
+    except csv_import.CsvImportError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+
+
+def _user_categories(db: Session, user_id: int):
+    return db.query(models.Category.category_id, models.Category.name).filter(
+        models.Category.user_id == user_id).all()
+
+
+def _existing_expense_keys(db: Session, user_id: int, dates) -> set:
+    """Duplicate keys for the user's own (non-deleted) expenses in the date range."""
+    if not dates:
+        return set()
+    lo, hi = min(dates), max(dates)
+    q = db.query(models.Expense.expense_date, models.Expense.amount, models.Expense.description).filter(
+        models.Expense.user_id == user_id,
+        models.Expense.deleted_at.is_(None),
+        models.Expense.expense_date >= datetime.combine(lo, time.min),
+        models.Expense.expense_date < datetime.combine(hi + timedelta(days=1), time.min),
+    )
+    return {csv_import.duplicate_key(d.date(), a, desc or "") for d, a, desc in q}
+
+
+@app.post("/expenses/import/preview")
+@limiter.limit(IMPORT_RATE_LIMIT)
+async def import_preview(request: Request, current_user: dict = Depends(auth.get_current_user)):
+    """Headers, the first 10 rows (card/account numbers masked) and a guessed column mapping."""
+    headers, records = _read_csv_or_400(await _read_csv_body(request))
+    return csv_import.preview(headers, records)
+
+
+@app.post("/expenses/import/parse")
+@limiter.limit(IMPORT_RATE_LIMIT)
+async def import_parse(
+    request: Request,
+    date_col: int = Query(..., ge=0),
+    description_col: int = Query(..., ge=0),
+    amount_col: int = Query(..., ge=0),
+    day_first: bool = False,
+    positive_is_spending: bool = False,
+    db: Session = Depends(get_db),
+    current_user: dict = Depends(auth.get_current_user),
+):
+    """Every row parsed with the chosen mapping: good rows with a suggested category and a
+    duplicate flag, plus the rows that couldn't be parsed and why. Nothing is saved."""
+    headers, records = _read_csv_or_400(await _read_csv_body(request))
+    uid = current_user["user_id"]
+    mapping = {"date": date_col, "description": description_col, "amount": amount_col}
+    try:
+        result = csv_import.parse_rows(headers, records, mapping, _user_categories(db, uid), set(),
+                                       day_first=day_first, positive_is_spending=positive_is_spending)
+    except csv_import.CsvImportError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+    keys = _existing_expense_keys(db, uid, [datetime.fromisoformat(r["date"]).date() for r in result["rows"]])
+    result["duplicates"] = csv_import.mark_duplicates(result["rows"], keys)
+    return result
+
+
+@app.post("/expenses/import/commit", response_model=schemas.ImportResult)
+@limiter.limit(IMPORT_RATE_LIMIT)
+def import_commit(
+    request: Request,
+    payload: schemas.ImportCommit,
+    db: Session = Depends(get_db),
+    current_user: dict = Depends(auth.get_current_user),
+):
+    """Save the reviewed rows for the logged-in user in one transaction: all or nothing.
+    Rows matching an existing expense or an earlier row in the same upload (same date, amount
+    and description) are skipped."""
+    uid = current_user["user_id"]
+    owned = {cid for cid, _ in _user_categories(db, uid)}
+    bad = [r.row for r in payload.rows if r.category_id not in owned]
+    if bad:
+        raise HTTPException(status_code=422, detail="Choose one of your categories for row(s): "
+                            + ", ".join(str(b) for b in bad[:20]) + ("..." if len(bad) > 20 else ""))
+    cleaned = [(r, csv_import.clean_description(r.description)) for r in payload.rows]
+    empty = [r.row for r, desc in cleaned if not desc]
+    if empty:
+        raise HTTPException(status_code=422, detail="Description is empty for row(s): "
+                            + ", ".join(str(e) for e in empty[:20]))
+    keys = _existing_expense_keys(db, uid, [r.date for r in payload.rows])
+    new, skipped = [], []
+    for r, desc in cleaned:
+        key = csv_import.duplicate_key(r.date, r.amount, desc)
+        if key in keys:  # matches an existing expense or an earlier row in this upload
+            skipped.append(r.row)
+            continue
+        keys.add(key)
+        new.append(models.Expense(user_id=uid, category_id=r.category_id, amount=r.amount,
+                                  description=desc, expense_date=datetime.combine(r.date, time.min)))
+    try:
+        db.add_all(new)
+        db.commit()
+    except Exception:
+        db.rollback()
+        raise HTTPException(status_code=500, detail="Import failed; nothing was saved")
+    return {"imported": len(new), "skipped_duplicates": len(skipped), "skipped_rows": skipped}
 
 # BUDGETS
 @app.post("/budgets", response_model=schemas.BudgetResponse)

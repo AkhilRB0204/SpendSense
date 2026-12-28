@@ -6,8 +6,9 @@ import {
 import {
   DollarSign, TrendingUp, Calendar, CreditCard, MessageCircle,
   PlusCircle, Target, Menu, X, LogOut, Send, Trash2, Download,
-  Search, ChevronLeft, ChevronRight, AlertTriangle, Bookmark, Check, Pencil
+  Search, ChevronLeft, ChevronRight, AlertTriangle, Bookmark, Check, Pencil, Upload
 } from 'lucide-react';
+import ImportExpenses from './ImportExpenses';
 import { readError } from './services/api';
 import { formatCurrency } from './utils/format';
 
@@ -245,6 +246,7 @@ export default function App() {
         {currentPage === 'dashboard' && <Dashboard user={user} />}
         {currentPage === 'expenses'  && <Expenses  user={user} />}
         {currentPage === 'budgets'   && <Budgets   user={user} />}
+        {currentPage === 'import'    && <ImportExpenses />}
         {currentPage === 'ai-chat'   && <AIChat    user={user} />}
       </main>
     </div>
@@ -259,6 +261,7 @@ function Navigation({ currentPage, setCurrentPage, onLogout, user }) {
     { id: 'dashboard', label: 'Dashboard',    icon: TrendingUp },
     { id: 'expenses',  label: 'Expenses',     icon: DollarSign },
     { id: 'budgets',   label: 'Budgets',      icon: Target },
+    { id: 'import',    label: 'Import',       icon: Upload },
     { id: 'ai-chat',   label: 'AI Assistant', icon: MessageCircle }
   ];
   return (

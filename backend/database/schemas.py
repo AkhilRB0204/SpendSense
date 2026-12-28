@@ -32,6 +32,17 @@ def parse_user_date(v) -> datetime:
     raise ValueError("Date must be MM/DD/YYYY or YYYY-MM-DD, e.g., 12/15/2025 or 2025-12-15")
 
 MoneyIn = Annotated[Decimal, AfterValidator(_to_cents)]
+
+
+def validate_expense_amount(v: Decimal) -> Decimal:
+    """The one expense-amount rule, shared by manual entry and CSV import:
+    greater than 0, at most 1,000,000.00, at most 2 decimal places."""
+    if not v.is_finite() or v <= 0 or v > MAX_EXPENSE_AMOUNT:
+        raise ValueError(EXPENSE_AMOUNT_MSG)
+    return _to_cents(v)
+
+# Range is checked before the cents/size check, so 10,000,000,000 gets the range message too
+ExpenseAmountIn = Annotated[Decimal, AfterValidator(validate_expense_amount)]
 # Pydantic writes Decimal as a JSON string by default; the frontend expects a number.
 # A 2-decimal value converts to float without losing a cent.
 Money = Annotated[Decimal, PlainSerializer(float, return_type=float)]
@@ -80,16 +91,9 @@ class CategoryExpenseSummary(BaseModel):
 # Expense Schemas
 class ExpenseCreate(BaseModel):
     category_id: int
-    amount: MoneyIn
+    amount: ExpenseAmountIn
     description: str
     created_at: Optional[datetime] = Field(default=None, validate_default=True)
-
-    @field_validator("amount")
-    @classmethod
-    def amount_in_range(cls, v):
-        if v <= 0 or v > MAX_EXPENSE_AMOUNT:
-            raise ValueError(EXPENSE_AMOUNT_MSG)
-        return v
 
     @field_validator("created_at", mode="before")
     @classmethod
@@ -100,6 +104,28 @@ class ExpenseCreate(BaseModel):
             return v
         return parse_user_date(v)
 
+
+
+# CSV import: rows the user reviewed in the browser. Never trusted: re-validated,
+# re-redacted and owned by the logged-in user (there is deliberately no user_id field).
+class ImportRow(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    row: Optional[int] = None  # row number in the file, echoed back in messages
+    date: date
+    description: str = Field(min_length=1, max_length=500)
+    amount: ExpenseAmountIn
+    category_id: int
+
+
+class ImportCommit(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    rows: List[ImportRow] = Field(min_length=1, max_length=5000)
+
+
+class ImportResult(BaseModel):
+    imported: int
+    skipped_duplicates: int
+    skipped_rows: List[Optional[int]]
 
 
 class ExpenseResponse(BaseModel):
