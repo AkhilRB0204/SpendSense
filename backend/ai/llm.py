@@ -9,6 +9,7 @@ from sqlalchemy import func
 from sqlalchemy.orm import Session
 
 from database import models
+import bills
 
 """
 LLM layer for SpendSense's AI chat.
@@ -121,7 +122,16 @@ def build_financial_context(db: Session, user_id: int) -> str:
             q = q.filter(models.Expense.category_id == b.category_id)
         spent = float(q.scalar() or 0.0)
         scope = b.category.name if b.category else "overall"
-        budget_lines.append(f"{scope} ({b.period}): ${spent:.2f} spent this month of ${b.amount:.2f} limit")
+        due = float(bills.bills_due_between(db, user_id, this_month_start.date(), next_month_start.date(),
+                                            category_id=b.category_id))
+        line = f"{scope} ({b.period}): ${spent:.2f} spent this month of ${b.amount:.2f} limit"
+        if due:
+            line += f"; plus ${due:.2f} in bills still due this month = ${spent + due:.2f} projected"
+        budget_lines.append(line)
+
+    up = bills.upcoming(db, user_id)
+    bill_lines = [f"{i['due_date'].isoformat()} | ${i['amount']:.2f} | {i['category_name'] or '?'} | {i['name']}"
+                  + (" | OVERDUE" if i["overdue"] else "") for i in up["bills"][:30]]
 
     sections = [
         f"Today: {now.strftime('%A, %B %d, %Y')}",
@@ -131,6 +141,8 @@ def build_financial_context(db: Session, user_id: int) -> str:
         "Largest expenses, last 90 days (date | amount | category | description):\n" + ("\n".join(fmt_expense(e) for e in largest) or "none"),
         "Most recent expenses:\n" + ("\n".join(fmt_expense(e) for e in recent) or "none"),
         "Budgets:\n" + ("\n".join(budget_lines) or "none set"),
+        f"Recurring bills due in the next {up['days']} days (date | amount | category | name), "
+        f"total ${up['total']:.2f}:\n" + ("\n".join(bill_lines) or "none"),
     ]
     return "\n\n".join(sections)
 

@@ -2,6 +2,7 @@ from sqlalchemy.orm import Session
 from sqlalchemy import func
 from datetime import datetime, timedelta
 from database import models
+import bills
 from auth import hash_password, verify_password
 from typing import Dict, List
 from decimal import Decimal
@@ -376,7 +377,13 @@ def get_budget_status(db: Session, budget_id: int):
         query = query.filter(models.Expense.category_id == budget.category_id)
     
     spent_amount = query.scalar() or Decimal("0")  # Decimal, like budget.amount
-    
+
+    # Known charges still to come this period: unpaid occurrences of the user's active bills
+    # (this category's bills for a category budget, all bills for an overall budget)
+    upcoming_bills = bills.bills_due_between(db, budget.user_id, start_date.date(), end_date.date(),
+                                             category_id=budget.category_id)
+    projected_amount = spent_amount + upcoming_bills
+
     remaining_amount = budget.amount - spent_amount
     percentage_used = (spent_amount / budget.amount * 100) if budget.amount > 0 else 0
     is_over_budget = spent_amount > budget.amount
@@ -408,7 +415,10 @@ def get_budget_status(db: Session, budget_id: int):
         "period": budget.period,
         "is_over_budget": is_over_budget,
         "should_alert": should_alert,
-        "days_remaining": days_remaining
+        "days_remaining": days_remaining,
+        "upcoming_bills": round(upcoming_bills, 2),
+        "projected_amount": round(projected_amount, 2),
+        "projected_over_budget": projected_amount > budget.amount,
     }
 
 def get_all_budget_statuses(db: Session, user_id: int) -> List[Dict]:
