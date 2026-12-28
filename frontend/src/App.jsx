@@ -391,6 +391,9 @@ function toFormDate(iso) {
 
 // Things worth a second look before saving an expense; '' when there's nothing to warn about
 const LARGE_AMOUNT = 10000;
+// Same limit the API enforces (backend/database/schemas.py MAX_EXPENSE_AMOUNT)
+const MAX_EXPENSE_AMOUNT = 1000000;
+const EXPENSE_AMOUNT_MSG = 'Amount must be greater than 0 and at most 1,000,000.00';
 function expenseWarning(amount, dateText) {
   const warnings = [];
   if (parseFloat(amount) > LARGE_AMOUNT) warnings.push(`${formatCurrency(amount)} is over ${formatCurrency(LARGE_AMOUNT, { whole: true })}.`);
@@ -722,6 +725,8 @@ function Expenses({ user }) {
 
   const handleSubmit = async (e) => {
     e.preventDefault();
+    const amt = parseFloat(formData.amount);
+    if (!(amt > 0 && amt <= MAX_EXPENSE_AMOUNT)) { setWarning(''); setFormError(EXPENSE_AMOUNT_MSG); return; }
     // First click on a large amount or future date only warns; clicking "Save anyway" saves
     if (!warning) {
       const w = expenseWarning(formData.amount, formData.created_at);
@@ -910,7 +915,7 @@ function Expenses({ user }) {
               </div>
               <div>
                 <label className="block text-sm font-medium text-gray-700 mb-1">Amount ($)</label>
-                <input type="number" step="0.01" value={formData.amount}
+                <input type="number" step="0.01" min="0.01" max={MAX_EXPENSE_AMOUNT} value={formData.amount}
                   onChange={e => setField('amount', e.target.value)}
                   className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-indigo-500" required />
               </div>

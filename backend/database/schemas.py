@@ -5,6 +5,8 @@ from decimal import Decimal
 
 # Money is exact: Decimal in, Numeric(12, 2) in the database.
 MAX_AMOUNT = Decimal("9999999999.99")  # largest value Numeric(12, 2) holds
+MAX_EXPENSE_AMOUNT = Decimal("1000000.00")  # per-expense limit; keep in sync with the frontend form
+EXPENSE_AMOUNT_MSG = "Amount must be greater than 0 and at most 1,000,000.00"
 
 def _to_cents(v: Decimal) -> Decimal:
     # Reject rather than round: we never silently change an amount the user entered
@@ -84,9 +86,9 @@ class ExpenseCreate(BaseModel):
 
     @field_validator("amount")
     @classmethod
-    def amount_must_be_positive(cls, v):
-        if v <= 0:
-            raise ValueError("Amount must be a positive number")
+    def amount_in_range(cls, v):
+        if v <= 0 or v > MAX_EXPENSE_AMOUNT:
+            raise ValueError(EXPENSE_AMOUNT_MSG)
         return v
 
     @field_validator("created_at", mode="before")

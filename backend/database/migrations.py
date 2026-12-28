@@ -24,7 +24,21 @@ def run_migrations(engine: Engine) -> None:
     migrate_amounts_to_numeric(engine)
 
 
-def migrate_amounts_to_numeric(engine: Engine) -> None:
+# Largest value NUMERIC(12, 2) holds is 9,999,999,999.99. Anything at or above this rounds
+# up to 10^10 and makes ALTER ... TYPE NUMERIC(12, 2) fail with "numeric field overflow".
+NUMERIC_12_2_LIMIT = "9999999999.995"
+
+
+def _out_of_range_ids(conn, table: str, id_col: str, dialect: str) -> list:
+    """Ids of rows whose amount can't be stored in NUMERIC(12, 2). NaN counts too:
+    Postgres sorts NaN above every number; SQLite stores NaN as NULL, which amount is not."""
+    nan = " OR amount = 'NaN'::float8" if dialect == "postgresql" else ""
+    rows = conn.execute(text(
+        f"SELECT {id_col} FROM {table} WHERE abs(amount) >= {NUMERIC_12_2_LIMIT}{nan} ORDER BY {id_col}"))
+    return [r[0] for r in rows]
+
+
+def migrate_amounts_to_numeric(engine: Engine) -> dict:
     """
     expenses.amount and budgets.amount used to be FLOAT, which stored values like 12.345
     and let sums drift by fractions of a cent. Convert them to exact NUMERIC(12, 2).
@@ -33,27 +47,47 @@ def migrate_amounts_to_numeric(engine: Engine) -> None:
     (New input with more than 2 decimals is rejected by the API instead.)
     SQLite can't change a column's type in place, so there the values are rounded and
     SQLAlchemy's Numeric type reads them back as Decimal.
+
+    Safe on every deploy:
+    - A table that is already NUMERIC (Postgres), or has nothing left to round (SQLite), is left alone.
+    - If any row's amount is too large for NUMERIC(12, 2), that table is NOT converted and no
+      row in it is changed. The ids are logged so they can be fixed by hand; the app still
+      starts, and the next deploy converts the table once the rows are fixed.
+
+    Returns {table: {"changed": n, "skipped_ids": [...]}} for logging and tests.
     """
     insp = inspect(engine)
-    for table in ("expenses", "budgets"):
+    dialect = engine.dialect.name
+    report = {}
+    for table, id_col in (("expenses", "expense_id"), ("budgets", "budget_id")):
         if table not in insp.get_table_names():
             continue
         col = next((c for c in insp.get_columns(table) if c["name"] == "amount"), None)
         if col is None:
             continue
+        if dialect == "postgresql" and not isinstance(col["type"], sqltypes.Float):
+            logger.info("%s.amount is already NUMERIC; nothing to migrate", table)
+            continue
         with engine.begin() as conn:
-            if engine.dialect.name == "postgresql":
-                if not isinstance(col["type"], sqltypes.Float):
-                    continue  # already NUMERIC
-                rounded = conn.execute(text(
+            bad = _out_of_range_ids(conn, table, id_col, dialect)
+            if bad:
+                logger.error(
+                    "Skipped converting %s.amount to NUMERIC(12, 2): %d row(s) have amounts too large "
+                    "to store (%s ids: %s). No rows were changed. Fix these rows and redeploy.",
+                    table, len(bad), id_col, bad[:50])
+                report[table] = {"changed": 0, "skipped_ids": bad}
+                continue
+            if dialect == "postgresql":
+                changed = conn.execute(text(
                     f"SELECT count(*) FROM {table} WHERE amount::numeric <> round(amount::numeric, 2)")).scalar()
                 conn.execute(text(
                     f"ALTER TABLE {table} ALTER COLUMN amount TYPE NUMERIC(12, 2) USING round(amount::numeric, 2)"))
             else:
-                rounded = conn.execute(text(
+                changed = conn.execute(text(
                     f"UPDATE {table} SET amount = round(amount, 2) WHERE amount <> round(amount, 2)")).rowcount
-            if rounded:
-                logger.warning("Rounded %d %s amount(s) to whole cents", rounded, table)
+        report[table] = {"changed": changed, "skipped_ids": []}
+        logger.info("Migrated %s.amount to exact cents: %d row(s) changed by rounding", table, changed)
+    return report
 
 
 def migrate_budget_start_dates(engine: Engine) -> None:
