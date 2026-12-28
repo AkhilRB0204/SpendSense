@@ -16,6 +16,7 @@ from .schemas import (
 )
 
 from database import crud as db_crud
+import bills as bills_mod
 
 
 # Main entry point to process AI queries
@@ -347,6 +348,34 @@ def spending_trend(parsed_intent: ParsedIntent, db: Session, user_id: int) -> AI
 
 
 # Forecast spending
+def _month_start(d, add=0):
+    m = d.month - 1 + add
+    return d.replace(year=d.year + m // 12, month=m % 12 + 1, day=1)
+
+
+def scheduled_bills(db: Session, user_id: int, months: int, today=None) -> Dict[str, Any]:
+    """Bills due this month (rest of it) and in each of the next `months` months, plus what's
+    been spent so far this month. SQL sums the spending; bills.py expands the bill schedule."""
+    today = today or bills_mod.utc_today()
+    this_start, next_start = _month_start(today), _month_start(today, 1)
+    spent = db.query(func.sum(models.Expense.amount)).filter(
+        models.Expense.user_id == user_id,
+        models.Expense.deleted_at.is_(None),
+        models.Expense.expense_date >= datetime.combine(this_start, datetime.min.time()),
+        models.Expense.expense_date < datetime.combine(next_start, datetime.min.time()),
+    ).scalar() or Decimal("0")
+    # Unpaid occurrences anywhere in this month, including overdue ones (they're not in `spent` yet)
+    rest = bills_mod.bills_due_between(db, user_id, this_start, next_start)
+    by_month = [float(bills_mod.bills_due_between(db, user_id, _month_start(today, i), _month_start(today, i + 1)))
+                for i in range(1, months + 1)]
+    return {
+        "this_month_spent": round(float(spent), 2),
+        "this_month_bills": round(float(rest), 2),
+        "this_month_minimum": round(float(spent + rest), 2),
+        "bills_by_month": by_month,
+    }
+
+
 def forecast_spending(parsed_intent: ParsedIntent, db: Session, user_id: int) -> AIResponse:
     """Forecast future spending based on historical data (average of past N months)."""
     filters = parsed_intent.filters or {}
@@ -422,8 +451,17 @@ def forecast_spending(parsed_intent: ParsedIntent, db: Session, user_id: int) ->
     else:
         confidence = 50
     
+    # Known charges: scheduled bills. Past bill payments are already in the history, so they
+    # aren't added on top of the trend; a month's forecast is just never below its scheduled bills.
+    known = scheduled_bills(db, user_id, forecast_periods)
+    forecasts = [round(max(f, b), 2) for f, b in zip(forecasts, known["bills_by_month"])]
+
     response_text = f"Based on {len(historical_spending)} months of data, your spending is {trend_direction}. "
     response_text += f"Forecasted monthly spending: {', '.join([f'${f:.2f}' for f in forecasts])}. "
+    if known["this_month_bills"] > 0:
+        response_text += (f"This month you've spent ${known['this_month_spent']:.2f} and have "
+                          f"${known['this_month_bills']:.2f} in bills still due, so it will be at least "
+                          f"${known['this_month_minimum']:.2f}. ")
     response_text += f"Confidence: {confidence:.0f}%."
     
     return AIResponse(
@@ -435,7 +473,11 @@ def forecast_spending(parsed_intent: ParsedIntent, db: Session, user_id: int) ->
             "monthly_trend": round(monthly_trend, 2),
             "average_monthly": round(avg_spending, 2),
             "confidence_score": round(confidence, 1),
-            "forecast_periods": forecast_periods
+            "forecast_periods": forecast_periods,
+            "scheduled_bills_by_month": known["bills_by_month"],
+            "this_month_spent": known["this_month_spent"],
+            "this_month_bills_due": known["this_month_bills"],
+            "this_month_minimum": known["this_month_minimum"],
         },
         execution_status="success"
     )
@@ -806,6 +848,7 @@ def check_budget_alerts(db: Session, user_id: int) -> AIResponse:
     
     alerts = []
     over_budget = []
+    going_over = []        # not over yet, but spent + upcoming bills exceeds the budget
     approaching_limit = []
     on_track = []
 
@@ -824,6 +867,15 @@ def check_budget_alerts(db: Session, user_id: int) -> AIResponse:
                 "spent": spent,
                 "over_by": abs(remaining)
             })
+        elif status.get("projected_over_budget"):
+            going_over.append({
+                "category": category_name,
+                "budget": budget_amt,
+                "spent": spent,
+                "upcoming_bills": status.get("upcoming_bills", 0),
+                "projected": status.get("projected_amount", spent),
+                "over_by": status.get("projected_amount", spent) - budget_amt,
+            })
         elif status.get("should_alert"):
             approaching_limit.append({
                 "category": category_name,
@@ -840,20 +892,28 @@ def check_budget_alerts(db: Session, user_id: int) -> AIResponse:
             })
     
     # Build response message
+    response_parts = []
     if over_budget:
-        response_parts = [f" Budget Alert: You're over budget in {len(over_budget)} categories!"]
+        response_parts.append(f" Budget Alert: You're over budget in {len(over_budget)} categories!")
         for item in over_budget:
             response_parts.append(
                 f"- {item['category']}: ${item['spent']:.2f} spent (budget: ${item['budget']:.2f}, over by ${item['over_by']:.2f})"
             )
-    elif approaching_limit:
-        response_parts = [f" You're approaching your budget limit in {len(approaching_limit)} categories."]
+    if going_over:
+        response_parts.append(f" Upcoming bills will put you over budget in {len(going_over)} categories:")
+        for item in going_over:
+            response_parts.append(
+                f"- {item['category']}: ${item['spent']:.2f} spent + ${item['upcoming_bills']:.2f} in upcoming bills"
+                f" = ${item['projected']:.2f} (budget: ${item['budget']:.2f}, over by ${item['over_by']:.2f})"
+            )
+    if not response_parts and approaching_limit:
+        response_parts.append(f" You're approaching your budget limit in {len(approaching_limit)} categories.")
         for item in approaching_limit:
             response_parts.append(
                 f"- {item['category']}: ${item['spent']:.2f} / ${item['budget']:.2f} ({item['percentage']:.0f}% used)"
             )
-    else:
-        response_parts = [" Great job! You're on track with all your budgets."]
+    if not response_parts:
+        response_parts.append(" Great job! You're on track with all your budgets.")
         for item in on_track[:3]:  # Show top 3
             response_parts.append(
                 f"- {item['category']}: {item['percentage']:.0f}% used, ${item['remaining']:.2f} remaining"
@@ -863,6 +923,7 @@ def check_budget_alerts(db: Session, user_id: int) -> AIResponse:
         response="\n".join(response_parts),
         data={
             "over_budget": over_budget,
+            "going_over_with_bills": going_over,
             "approaching_limit": approaching_limit,
             "on_track": on_track,
             "total_budgets": len(statuses)

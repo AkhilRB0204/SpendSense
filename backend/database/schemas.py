@@ -1,5 +1,5 @@
 from pydantic import AfterValidator, BaseModel, ConfigDict, EmailStr, Field, PlainSerializer, field_validator
-from typing import Annotated, Dict, List, Optional
+from typing import Annotated, Dict, List, Literal, Optional
 from datetime import datetime, date
 from decimal import Decimal
 
@@ -307,5 +307,118 @@ class BudgetStatus(BaseModel):
     is_over_budget: bool
     should_alert: bool
     days_remaining: Optional[int] = None
-    
+    # Known charges: unpaid recurring bills due in the rest of this budget period
+    upcoming_bills: float = 0.0
+    projected_amount: float = 0.0          # spent + upcoming bills
+    projected_over_budget: bool = False
+
     model_config = ConfigDict(from_attributes=True)
+
+
+# Recurring bills. Paying a bill creates an expense, so its amount follows the expense rule.
+BillFrequency = Literal["weekly", "monthly", "yearly"]
+
+
+def _bill_date(v):
+    if v is None or isinstance(v, date) and not isinstance(v, datetime):
+        d = v
+    elif isinstance(v, datetime):
+        d = v.date()
+    else:
+        d = parse_user_date(v).date()
+    if d is not None and not 2000 <= d.year <= 2100:
+        raise ValueError("Date must be between 2000 and 2100")
+    return d
+
+
+def _bill_name(v):
+    if v is None:
+        return v
+    v = " ".join(v.split())
+    if not v:
+        raise ValueError("Name is required")
+    return v
+
+
+class BillCreate(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    name: str = Field(max_length=100)
+    amount: ExpenseAmountIn  # same rule as a manual expense
+    category_id: int
+    frequency: BillFrequency
+    next_due_date: date
+    is_active: bool = True
+
+    _name = field_validator("name")(classmethod(lambda cls, v: _bill_name(v)))
+    _date = field_validator("next_due_date", mode="before")(classmethod(lambda cls, v: _bill_date(v)))
+
+
+class BillUpdate(BaseModel):
+    """Only the fields sent are changed. Changing the amount affects future payments only:
+    expenses already created by paying the bill are separate rows and are never touched."""
+    model_config = ConfigDict(extra="forbid")
+    name: Optional[str] = Field(default=None, max_length=100)
+    amount: Optional[ExpenseAmountIn] = None
+    category_id: Optional[int] = None
+    frequency: Optional[BillFrequency] = None
+    next_due_date: Optional[date] = None
+    is_active: Optional[bool] = None
+
+    _name = field_validator("name")(classmethod(lambda cls, v: _bill_name(v)))
+    _date = field_validator("next_due_date", mode="before")(classmethod(lambda cls, v: _bill_date(v)))
+
+
+class BillPay(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    # The due date the client is paying. If the bill has moved on (already paid in another tab
+    # or a double click), the request is refused instead of paying twice.
+    due_date: Optional[date] = None
+    paid_on: Optional[date] = None  # expense date; defaults to today
+
+    _dates = field_validator("due_date", "paid_on", mode="before")(classmethod(lambda cls, v: _bill_date(v)))
+
+
+class BillResponse(BaseModel):
+    bill_id: int
+    name: str
+    amount: Money
+    category_id: int
+    category_name: Optional[str] = None
+    frequency: str
+    next_due_date: date
+    is_active: bool
+
+    model_config = ConfigDict(from_attributes=True)
+
+
+class UpcomingBill(BaseModel):
+    bill_id: int
+    name: str
+    amount: Money
+    category_id: int
+    category_name: Optional[str] = None
+    frequency: str
+    due_date: date
+    overdue: bool
+    is_next: bool  # the occurrence that "mark as paid" pays
+
+
+class UpcomingBills(BaseModel):
+    days: int
+    bills: List[UpcomingBill]
+    total: Money
+
+
+class BillPayResult(BaseModel):
+    bill: BillResponse
+    expense: ExpenseResponse
+
+
+class BillSuggestion(BaseModel):
+    name: str
+    amount: Money
+    category_id: int
+    frequency: str
+    next_due_date: date
+    occurrences: int
+    last_date: date

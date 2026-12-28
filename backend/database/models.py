@@ -1,4 +1,4 @@
-from sqlalchemy import Column, Integer, String, Float, Numeric, ForeignKey, DateTime, Index, UniqueConstraint
+from sqlalchemy import Boolean, Column, Date, Integer, String, Float, Numeric, ForeignKey, DateTime, Index, UniqueConstraint
 from sqlalchemy.orm import relationship, declarative_base
 from datetime import datetime
 
@@ -112,3 +112,26 @@ class Budget(Base):
     # Relationships
     user = relationship("User", back_populates="budgets")
     category = relationship("Category", back_populates="budgets")
+
+class RecurringBill(Base):
+    """A bill that repeats (rent, subscriptions, utilities). Paying it creates an ordinary
+    Expense; the bill itself holds only the schedule, so editing or deleting a bill never
+    changes expenses that were already paid."""
+    __tablename__ = "recurring_bills"
+    __table_args__ = (Index("ix_recurring_bills_user_id_next_due", "user_id", "next_due_date"),)
+
+    bill_id = Column(Integer, primary_key=True, index=True)
+    user_id = Column(Integer, ForeignKey("users.user_id"), nullable=False, index=True)
+    category_id = Column(Integer, ForeignKey("categories.category_id"), nullable=False, index=True)
+    name = Column(String(100), nullable=False)
+    amount = Column(Numeric(12, 2), nullable=False)  # exact cents, never float
+    frequency = Column(String(10), nullable=False)    # weekly | monthly | yearly
+    next_due_date = Column(Date, nullable=False)       # first unpaid occurrence
+    # Day of month the bill is really due (1-31). A bill due on the 31st is due Feb 28/29 in
+    # February and back on the 31st in March; next_due_date alone would forget that.
+    anchor_day = Column(Integer, nullable=False)
+    is_active = Column(Boolean, nullable=False, default=True)  # False = paused
+    created_at = Column(DateTime, default=datetime.utcnow)
+    updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
+
+    category = relationship("Category")
