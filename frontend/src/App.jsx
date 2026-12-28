@@ -460,6 +460,12 @@ function toFormDate(iso) {
 
 // Things worth a second look before saving an expense; '' when there's nothing to warn about
 const LARGE_AMOUNT = 10000;
+const PRIVACY_NOTE = "Don't enter card numbers, account numbers, passwords or other sensitive details. Chat messages are sent to an AI provider (Anthropic).";
+// Today as MM/DD/YYYY (the format the expense form accepts), for the date placeholder
+const todayMDY = () => {
+  const d = new Date();
+  return `${String(d.getMonth() + 1).padStart(2, '0')}/${String(d.getDate()).padStart(2, '0')}/${d.getFullYear()}`;
+};
 // Same limit the API enforces (backend/database/schemas.py MAX_EXPENSE_AMOUNT)
 const MAX_EXPENSE_AMOUNT = 1000000;
 const EXPENSE_AMOUNT_MSG = 'Amount must be greater than 0 and at most 1,000,000.00';
@@ -1012,12 +1018,13 @@ function Expenses({ user }) {
                 <input type="text" value={formData.description}
                   onChange={e => setField('description', e.target.value)}
                   className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-indigo-500" required />
+                <p className="mt-1 text-xs text-gray-500">{PRIVACY_NOTE}</p>
               </div>
               <div>
                 <label className="block text-sm font-medium text-gray-700 mb-1">
                   Date (MM/DD/YYYY){editingId ? '' : ' — optional'}
                 </label>
-                <input type="text" placeholder="01/13/2026" value={formData.created_at}
+                <input type="text" placeholder={todayMDY()} value={formData.created_at}
                   onChange={e => setField('created_at', e.target.value)}
                   className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-indigo-500" />
               </div>
@@ -1478,6 +1485,7 @@ function AIChat({ user }) {
               <Send className="w-4 h-4" /><span>Send</span>
             </button>
           </form>
+          <p className="mt-2 text-xs text-gray-500">{PRIVACY_NOTE}</p>
         </div>
       </div>
     </div>

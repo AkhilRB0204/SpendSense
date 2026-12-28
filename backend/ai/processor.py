@@ -252,8 +252,75 @@ def highest_expense(parsed_intent: ParsedIntent, db: Session, user_id: int) -> A
 
 
 # Compare months
+def _plural(n: int, singular: str, plural: str) -> str:
+    return f"{n} {singular if n == 1 else plural}"
+
+
+# "...and where should I cut back?" and similar: the user also wants to know what to trim
+CUT_BACK = re.compile(r"\b(cut back|cut down|cut costs|where (should|can|could) i (cut|save|spend less)|"
+                      r"spend less|save money|reduce|trim)\b")
+
+
+def _category_totals(db: Session, user_id: int, month: int, year: int) -> Dict[str, Decimal]:
+    start, end = db_crud.month_bounds(year, month)
+    rows = db.query(models.Category.name, func.sum(models.Expense.amount))\
+        .join(models.Expense, models.Expense.category_id == models.Category.category_id)\
+        .filter(models.Expense.user_id == user_id, models.Expense.deleted_at.is_(None),
+                models.Expense.expense_date >= start, models.Expense.expense_date < end)\
+        .group_by(models.Category.name).all()
+    return {name: total or Decimal("0") for name, total in rows}
+
+
+def _month_total(db: Session, user_id: int, month: int, year: int, category: Optional[str]) -> Decimal:
+    if not category:
+        return get_monthly_expense_summary(db, user_id, month, year)
+    start, end = db_crud.month_bounds(year, month)
+    return db.query(func.sum(models.Expense.amount))\
+        .join(models.Category, models.Expense.category_id == models.Category.category_id)\
+        .filter(models.Expense.user_id == user_id, models.Expense.deleted_at.is_(None),
+                models.Expense.expense_date >= start, models.Expense.expense_date < end,
+                models.Category.name.ilike(f"%{category}%")).scalar() or Decimal("0")
+
+
+def _cut_back(db: Session, user_id: int, month1: int, year1: int, month2: int, year2: int, label2: str):
+    """Where to cut back, from the data: categories that grew most between the two months, and
+    budgets that are over or close to their limit. Returns (text, data)."""
+    before = _category_totals(db, user_id, month1, year1)
+    after = _category_totals(db, user_id, month2, year2)
+    changes = sorted(((name, after.get(name, Decimal("0")) - before.get(name, Decimal("0")),
+                       before.get(name, Decimal("0")), after.get(name, Decimal("0")))
+                      for name in set(before) | set(after)), key=lambda c: c[1], reverse=True)
+    increases = [c for c in changes if c[1] > 0][:3]
+    statuses = db_crud.get_all_budget_statuses(db, user_id)
+    pressured = [s for s in statuses if s.get("category_id") and (s["is_over_budget"] or s["should_alert"])]
+
+    parts = []
+    if increases:
+        parts.append("Biggest increases: " + "; ".join(
+            f"{name} up ${d:.2f} (${b:.2f} to ${a:.2f})" for name, d, b, a in increases) + ".")
+    elif after:
+        top, amt = max(after.items(), key=lambda kv: kv[1])
+        parts.append(f"No category grew; your largest in {label2} was {top} at ${amt:.2f}.")
+    for st in pressured:
+        if st["is_over_budget"]:
+            parts.append(f"{st['category_name']} is over budget: ${st['spent_amount']:.2f} of ${st['budget_amount']:.2f}.")
+        else:
+            parts.append(f"{st['category_name']} is at {st['percentage_used']:.0f}% of its "
+                         f"${st['budget_amount']:.2f} budget (${st['remaining_amount']:.2f} left).")
+    if not parts:
+        parts.append("There's no spending to compare yet.")
+    data = {
+        "largest_increases": [{"category": n, "change": d, "before": b, "after": a} for n, d, b, a in increases],
+        "budgets_over_or_near_limit": [{"category": st["category_name"], "spent": st["spent_amount"],
+                                        "budget": st["budget_amount"], "is_over_budget": st["is_over_budget"]}
+                                       for st in pressured],
+    }
+    return "Where to cut back: " + " ".join(parts), data
+
+
 def compare_months(parsed_intent: ParsedIntent, db: Session, user_id: int) -> AIResponse:
-    """Compare spending between two specified months."""
+    """Compare spending between two months, for one category if the user named one, and say
+    where to cut back if they asked."""
     filters = parsed_intent.filters or {}
     month1, year1 = filters.get("month1"), filters.get("year1")
     month2, year2 = filters.get("month2"), filters.get("year2")
@@ -264,18 +331,24 @@ def compare_months(parsed_intent: ParsedIntent, db: Session, user_id: int) -> AI
             execution_status="failed"
         )
 
-    t1 = get_monthly_expense_summary(db, user_id, month1, year1)
-    t2 = get_monthly_expense_summary(db, user_id, month2, year2)
+    category = parsed_intent.category
+    t1 = _month_total(db, user_id, month1, year1, category)
+    t2 = _month_total(db, user_id, month2, year2, category)
     label1 = datetime(year1, month1, 1).strftime("%B %Y")
     label2 = datetime(year2, month2, 1).strftime("%B %Y")
     diff = t2 - t1
     change = f"{'up' if diff >= 0 else 'down'} ${abs(diff):.2f}" + (f" ({abs(diff) / t1 * 100:.0f}%)" if t1 else "")
+    on_cat = f" on {category}" if category else ""
 
-    return AIResponse(
-        response=f"You spent ${t1:.2f} in {label1} and ${t2:.2f} in {label2}, {change}.",
-        data={"month1_total": t1, "month2_total": t2, "month1_label": label1, "month2_label": label2},
-        execution_status="success"
-    )
+    response = f"You spent ${t1:.2f}{on_cat} in {label1} and ${t2:.2f}{on_cat} in {label2}, {change}."
+    data = {"month1_total": t1, "month2_total": t2, "month1_label": label1, "month2_label": label2,
+            "category": category}
+    if CUT_BACK.search((parsed_intent.raw_query or "").lower()):
+        text, cut = _cut_back(db, user_id, month1, year1, month2, year2, label2)
+        response += "\n" + text
+        data["cut_back"] = cut
+
+    return AIResponse(response=response, data=data, execution_status="success")
 
 
 # Spending trend
@@ -853,7 +926,11 @@ def check_budget_alerts(db: Session, user_id: int) -> AIResponse:
     on_track = []
 
 
+    # The overall budget isn't a category: it gets its own "Overall:" line instead of a bucket
+    overall = next((st for st in statuses if not st.get("category_id")), None)
     for status in statuses:
+        if status is overall:
+            continue
         category_name = status.get("category_name", "Overall")
         percentage = status.get("percentage_used", 0)
         spent = status.get("spent_amount", 0)
@@ -894,31 +971,40 @@ def check_budget_alerts(db: Session, user_id: int) -> AIResponse:
     # Build response message
     response_parts = []
     if over_budget:
-        response_parts.append(f" Budget Alert: You're over budget in {len(over_budget)} categories!")
+        response_parts.append(f" Budget Alert: You're over budget in {_plural(len(over_budget), 'category', 'categories')}!")
         for item in over_budget:
             response_parts.append(
                 f"- {item['category']}: ${item['spent']:.2f} spent (budget: ${item['budget']:.2f}, over by ${item['over_by']:.2f})"
             )
     if going_over:
-        response_parts.append(f" Upcoming bills will put you over budget in {len(going_over)} categories:")
+        response_parts.append(f" Upcoming bills will put you over budget in {_plural(len(going_over), 'category', 'categories')}:")
         for item in going_over:
             response_parts.append(
                 f"- {item['category']}: ${item['spent']:.2f} spent + ${item['upcoming_bills']:.2f} in upcoming bills"
                 f" = ${item['projected']:.2f} (budget: ${item['budget']:.2f}, over by ${item['over_by']:.2f})"
             )
     if not response_parts and approaching_limit:
-        response_parts.append(f" You're approaching your budget limit in {len(approaching_limit)} categories.")
+        response_parts.append(f" You're approaching your budget limit in {_plural(len(approaching_limit), 'category', 'categories')}.")
         for item in approaching_limit:
             response_parts.append(
                 f"- {item['category']}: ${item['spent']:.2f} / ${item['budget']:.2f} ({item['percentage']:.0f}% used)"
             )
-    if not response_parts:
+    overall_over = bool(overall and (overall["is_over_budget"] or overall.get("projected_over_budget")))
+    if not response_parts and not overall_over:
         response_parts.append(" Great job! You're on track with all your budgets.")
         for item in on_track[:3]:  # Show top 3
             response_parts.append(
                 f"- {item['category']}: {item['percentage']:.0f}% used, ${item['remaining']:.2f} remaining"
             )
-    
+    if overall:
+        rem = overall["remaining_amount"]
+        line = f"Overall: {overall['percentage_used']:.0f}% used, " + (
+            f"${rem:.2f} left" if rem >= 0 else f"${abs(rem):.2f} over")
+        if overall.get("projected_over_budget") and not overall["is_over_budget"]:
+            line += (f"; upcoming bills of ${overall['upcoming_bills']:.2f} would take it to "
+                     f"${overall['projected_amount']:.2f}, over the ${overall['budget_amount']:.2f} limit")
+        response_parts.append(line)
+
     return AIResponse(
         response="\n".join(response_parts),
         data={
@@ -926,6 +1012,9 @@ def check_budget_alerts(db: Session, user_id: int) -> AIResponse:
             "going_over_with_bills": going_over,
             "approaching_limit": approaching_limit,
             "on_track": on_track,
+            "overall": ({"budget": overall["budget_amount"], "spent": overall["spent_amount"],
+                         "remaining": overall["remaining_amount"], "percentage": overall["percentage_used"],
+                         "is_over_budget": overall["is_over_budget"]} if overall else None),
             "total_budgets": len(statuses)
         },
         execution_status="success"
