@@ -6,9 +6,10 @@ import {
 import {
   DollarSign, TrendingUp, Calendar, CreditCard, MessageCircle,
   PlusCircle, Target, Menu, X, LogOut, Send, Trash2, Download,
-  Search, ChevronLeft, ChevronRight, AlertTriangle, Bookmark, Check, Pencil, Upload
+  Search, ChevronLeft, ChevronRight, AlertTriangle, Bookmark, Check, Pencil, Upload, Repeat
 } from 'lucide-react';
 import ImportExpenses from './ImportExpenses';
+import Bills from './Bills';
 import { readError } from './services/api';
 import { formatCurrency } from './utils/format';
 
