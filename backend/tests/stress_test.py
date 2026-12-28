@@ -306,9 +306,9 @@ def _():
 def _():
     a_exp = client.get("/expenses", headers=HA).json()[0]
     r = client.put(f"/expenses/{a_exp['expense_id']}", json={"category_id": CATS["Food"], "amount": 1, "description": "pwned"}, headers=HB)
-    check("B cannot edit A's expense", r.status_code in (403, 404), f"{r.status_code} {r.text[:120]}")
+    check("B cannot edit A's expense (looks missing)", r.status_code == 404 and r.json() == {"detail": "Expense not found"}, f"{r.status_code} {r.text[:120]}")
     r = client.delete(f"/expenses/{a_exp['expense_id']}", headers=HB)
-    check("B cannot delete A's expense", r.status_code == 403, r.status_code)
+    check("B cannot delete A's expense (looks missing)", r.status_code == 404 and r.json() == {"detail": "Expense not found"}, r.status_code)
     r = client.post(f"/users/{UA}/chat", json={"user_id": UA, "sender": "User", "message": "spoof"}, headers=HB)
     check("B cannot write A's chat", r.status_code == 403, f"{r.status_code}")
     r = client.get(f"/users/{UA}/chat", headers=HB)
@@ -321,7 +321,7 @@ def _():
     check("B cannot delete A's account", r.status_code == 403, f"{r.status_code}")
     budgets = client.get("/budgets", headers=HA).json()
     r = client.delete(f"/budgets/{budgets[0]['budget_id']}", headers=HB)
-    check("B cannot delete A's budget", r.status_code == 403, r.status_code)
+    check("B cannot delete A's budget (looks missing)", r.status_code == 404 and r.json() == {"detail": "Budget not found"}, r.status_code)
 
 # ---------------------------------------------------------------- 6. API: validation / bad input
 @case("input validation")
@@ -457,9 +457,9 @@ def _():
     r = client.put(f"/budgets/{bid}", json={"amount": 75, "is_active": False}, headers=HC)
     check("budget update ok", r.status_code == 200 and r.json()["amount"] == 75 and r.json()["is_active"] is False, r.text[:200])
     r = client.put(f"/budgets/{bid}", json={"amount": 1}, headers=HB)
-    check("B cannot update C's budget", r.status_code == 403, r.status_code)
+    check("B cannot update C's budget (looks missing)", r.status_code == 404 and r.json() == {"detail": "Budget not found"}, r.status_code)
     r = client.get(f"/budgets/{bid}", headers=HB)
-    check("B cannot read C's budget", r.status_code == 403, r.status_code)
+    check("B cannot read C's budget (looks missing)", r.status_code == 404 and r.json() == {"detail": "Budget not found"}, r.status_code)
     r = client.post("/budgets", json={"category_id": 999999, "amount": 5}, headers=HC)
     check("budget missing category 404", r.status_code == 404, r.status_code)
     r = client.post("/budgets", json={"category_id": 0, "amount": 5}, headers=HC)
@@ -764,9 +764,9 @@ def _():
 
     # B can't rename or delete A's categories
     r = client.put(f"/categories/{ca['Food']}", json={"name": "Bob was here"}, headers=hb)
-    check("B rename A's category 404", r.status_code == 404, f"{r.status_code} {r.text[:100]}")
+    check("B rename A's category 404", r.status_code == 404 and r.json() == {"detail": "Category not found"}, f"{r.status_code} {r.text[:100]}")
     r = client.delete(f"/categories/{a_coffee}", headers=hb)
-    check("B delete A's category 404", r.status_code == 404, f"{r.status_code} {r.text[:100]}")
+    check("B delete A's category 404", r.status_code == 404 and r.json() == {"detail": "Category not found"}, f"{r.status_code} {r.text[:100]}")
     check("A's Food unchanged", cats_for(ha).get("Food") == ca["Food"], cats_for(ha))
     check("A's Coffee still there", cats_for(ha).get("Coffee") == a_coffee, cats_for(ha))
 

@@ -195,10 +195,9 @@ def update_expense_endpoint(
     current_user: dict = Depends(auth.get_current_user)
 ):
     expense = crud.get_expense_by_id(db, expense_id)
-    if not expense:
+    # Another user's expense looks exactly like a missing one, so ids can't be probed
+    if not expense or expense.user_id != current_user['user_id']:
         raise HTTPException(status_code=404, detail="Expense not found")
-    if expense.user_id != current_user['user_id']:
-        raise HTTPException(status_code=403, detail="Not authorized")
     if not crud.get_user_category(db, expense_update.category_id, current_user['user_id']):
         raise HTTPException(status_code=404, detail="Category not found")
     updated_expense = crud.update_expense(
@@ -221,10 +220,9 @@ def delete_expense_endpoint(
     current_user: dict = Depends(auth.get_current_user)
 ):
     expense = crud.get_expense_by_id(db, expense_id)
-    if not expense:
+    # Another user's expense looks exactly like a missing one, so ids can't be probed
+    if not expense or expense.user_id != current_user['user_id']:
         raise HTTPException(status_code=404, detail="Expense not found")
-    if expense.user_id != current_user['user_id']:
-        raise HTTPException(status_code=403, detail="Not authorized")
     return crud.soft_delete_expense(db, expense_id)
 
 # CSV IMPORT
@@ -547,10 +545,9 @@ def get_budget(
 ):
     """Get specific budget"""
     budget = crud.get_budget_by_id(db, budget_id)
-    if not budget:
+    # Another user's budget looks exactly like a missing one, so ids can't be probed
+    if not budget or budget.user_id != current_user['user_id']:
         raise HTTPException(status_code=404, detail="Budget not found")
-    if budget.user_id != current_user['user_id']:
-        raise HTTPException(status_code=403, detail="Not authorized")
     
     response = schemas.BudgetResponse.model_validate(budget)
     if budget.category_id:
@@ -571,10 +568,9 @@ def update_budget(
 ):
     """Update existing budget"""
     budget = crud.get_budget_by_id(db, budget_id)
-    if not budget:
+    # Another user's budget looks exactly like a missing one, so ids can't be probed
+    if not budget or budget.user_id != current_user['user_id']:
         raise HTTPException(status_code=404, detail="Budget not found")
-    if budget.user_id != current_user['user_id']:
-        raise HTTPException(status_code=403, detail="Not authorized")
     
     updated = crud.update_budget(
         db=db,
@@ -604,10 +600,9 @@ def delete_budget(
 ):
     """Delete budget"""
     budget = crud.get_budget_by_id(db, budget_id)
-    if not budget:
+    # Another user's budget looks exactly like a missing one, so ids can't be probed
+    if not budget or budget.user_id != current_user['user_id']:
         raise HTTPException(status_code=404, detail="Budget not found")
-    if budget.user_id != current_user['user_id']:
-        raise HTTPException(status_code=403, detail="Not authorized")
     
     crud.soft_delete_budget(db, budget_id)
     return {"message": "Budget deleted successfully"}
