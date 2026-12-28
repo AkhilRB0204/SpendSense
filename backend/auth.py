@@ -125,6 +125,9 @@ def get_current_user(token: str = Depends(oauth2_scheme)):
             user = crud.get_user_by_email(db, email)
             if user is None:
                 raise credentials_exception
+            # A demo guest past its 24 hours is gone, even before the cleanup deletes the rows
+            if user.is_guest and user.guest_expires_at and user.guest_expires_at <= datetime.utcnow():
+                raise credentials_exception
             
             # Return user info as dict
             return {

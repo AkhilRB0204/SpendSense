@@ -11,6 +11,7 @@ import {
 import ImportExpenses from './ImportExpenses';
 import Bills from './Bills';
 import { readError } from './services/api';
+import { startDemo, upgradeDemo } from './services/auth';
 import { formatCurrency } from './utils/format';
 
 const API_BASE = import.meta.env.VITE_API_URL || 'http://127.0.0.1:8000';
@@ -240,6 +241,7 @@ export default function App() {
 
   return (
     <div className="min-h-screen bg-gradient-to-br from-indigo-50 via-white to-purple-50">
+      {user.is_guest && <GuestBanner onUpgraded={async () => setUser(await getCurrentUser())} />}
       <Navigation currentPage={currentPage} setCurrentPage={setCurrentPage}
         onLogout={() => { localStorage.removeItem('access_token'); setUser(null); setCurrentPage('login'); }}
         user={user} />
@@ -252,6 +254,67 @@ export default function App() {
         {currentPage === 'ai-chat'   && <AIChat    user={user} />}
       </main>
     </div>
+  );
+}
+
+// ── Demo guest banner + upgrade form ──────────────────────────────────────
+
+function GuestBanner({ onUpgraded }) {
+  const [open, setOpen] = useState(false);
+  const [form, setForm] = useState({ name: '', email: '', password: '' });
+  const [error, setError] = useState('');
+  const [errors, setErrors] = useState([]);
+  const [busy, setBusy] = useState(false);
+
+  const submit = async (e) => {
+    e.preventDefault();
+    setError('');
+    if (!validateEmail(form.email)) return setError('Invalid email format');
+    const v = validatePassword(form.password);
+    if (!v.valid) return setErrors(v.errors);
+    setBusy(true);
+    try {
+      await upgradeDemo(form.name, form.email, form.password);
+      setOpen(false);
+      await onUpgraded();
+    } catch (err) { setError(err.message); }
+    finally { setBusy(false); }
+  };
+
+  return (
+    <>
+      <div role="status" className="bg-amber-50 border-b border-amber-200 text-amber-900 text-sm">
+        <div className="max-w-7xl mx-auto px-4 py-2 flex flex-wrap items-center justify-between gap-2">
+          <span>Demo account: data is deleted after 24 hours. Create an account to keep it.</span>
+          <button onClick={() => setOpen(true)} className="px-3 py-1 rounded-md bg-amber-600 text-white font-medium hover:bg-amber-700">
+            Create account
+          </button>
+        </div>
+      </div>
+      {open && (
+        <div className="fixed inset-0 bg-black/40 flex items-center justify-center p-4 z-[60]" role="dialog" aria-modal="true">
+          <form onSubmit={submit} className="bg-white rounded-xl shadow-xl p-6 w-full max-w-md space-y-3">
+            <div className="flex justify-between items-center">
+              <h3 className="text-lg font-semibold">Keep your demo data</h3>
+              <button type="button" onClick={() => setOpen(false)} aria-label="Close"><X className="w-5 h-5" /></button>
+            </div>
+            <p className="text-sm text-gray-600">Your expenses, budgets and bills move to the new account.</p>
+            <input placeholder="Full Name" value={form.name} required onChange={e => setForm({ ...form, name: e.target.value })}
+              className="w-full px-3 py-2 border border-gray-300 rounded-lg" />
+            <input type="email" placeholder="Email" value={form.email} required onChange={e => setForm({ ...form, email: e.target.value })}
+              className="w-full px-3 py-2 border border-gray-300 rounded-lg" />
+            <input type="password" placeholder="Password" value={form.password} required
+              onChange={e => { setForm({ ...form, password: e.target.value }); setErrors(validatePassword(e.target.value).errors); }}
+              className="w-full px-3 py-2 border border-gray-300 rounded-lg" />
+            {errors.length > 0 && <div className="text-xs text-gray-600 space-y-1">{errors.map((x, i) => <div key={i}>• {x}</div>)}</div>}
+            {error && <div role="alert" className="p-2 rounded bg-red-50 text-red-700 text-sm">{error}</div>}
+            <button type="submit" disabled={busy} className="w-full py-2 bg-indigo-600 text-white rounded-lg font-medium disabled:opacity-50">
+              {busy ? 'Please wait...' : 'Create account'}
+            </button>
+          </form>
+        </div>
+      )}
+    </>
   );
 }
 
@@ -421,6 +484,16 @@ function AuthPage({ onLogin }) {
   const [loading, setLoading] = useState(false);
   const [passwordErrors, setPasswordErrors] = useState([]);
 
+  const handleDemo = async () => {
+    setError('');
+    setLoading(true);
+    try {
+      await startDemo();
+      onLogin(await getCurrentUser());
+    } catch (err) { setError(err.message || "Couldn't start the demo"); }
+    finally { setLoading(false); }
+  };
+
   const handleSubmit = async (e) => {
     e.preventDefault();
     setError('');
@@ -489,6 +562,15 @@ function AuthPage({ onLogin }) {
             {loading ? 'Please wait...' : isLogin ? 'Login' : 'Create Account'}
           </button>
         </form>
+
+        <div className="mt-6 text-center">
+          <div className="flex items-center gap-3 text-xs text-gray-400 mb-4"><span className="flex-1 h-px bg-gray-200" />or<span className="flex-1 h-px bg-gray-200" /></div>
+          <button type="button" onClick={handleDemo} disabled={loading}
+            className="w-full py-3 border-2 border-indigo-200 text-indigo-700 rounded-lg font-medium hover:bg-indigo-50 transition disabled:opacity-50">
+            Try the demo
+          </button>
+          <p className="text-xs text-gray-500 mt-2">No sign-up. Sample data, deleted after 24 hours.</p>
+        </div>
       </div>
     </div>
   );

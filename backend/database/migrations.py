@@ -22,6 +22,30 @@ def run_migrations(engine: Engine) -> None:
     migrate_categories_to_per_user(engine)
     migrate_budget_start_dates(engine)
     migrate_amounts_to_numeric(engine)
+    migrate_user_guest_columns(engine)
+
+
+def migrate_user_guest_columns(engine: Engine) -> None:
+    """Add the demo-guest columns to an existing users table. Existing users become
+    is_guest = false with no expiry, so registered accounts are unaffected. Runs once."""
+    insp = inspect(engine)
+    if "users" not in insp.get_table_names():
+        return
+    have = {c["name"] for c in insp.get_columns("users")}
+    false_ = "false" if engine.dialect.name == "postgresql" else "0"
+    wanted = [
+        ("is_guest", f"BOOLEAN NOT NULL DEFAULT {false_}"),
+        ("guest_expires_at", "TIMESTAMP"),
+        ("ai_replies_date", "DATE"),
+        ("ai_replies_used", "INTEGER NOT NULL DEFAULT 0"),
+    ]
+    missing = [(n, t) for n, t in wanted if n not in have]
+    if not missing:
+        return
+    with engine.begin() as conn:
+        for name, ddl in missing:
+            conn.execute(text(f"ALTER TABLE users ADD COLUMN {name} {ddl}"))
+    logger.info("Added users columns for demo guests: %s", ", ".join(n for n, _ in missing))
 
 
 # Largest value NUMERIC(12, 2) holds is 9,999,999,999.99. Anything at or above this rounds

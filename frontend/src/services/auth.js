@@ -185,3 +185,37 @@ export function handleAuthError(error) {
   }
   return error.message || "An error occurred";
 }
+// ── Demo guest accounts ────────────────────────────────────────────────────
+
+function storeToken(data) {
+  localStorage.setItem("access_token", data.access_token);
+  localStorage.setItem("token_type", data.token_type || "bearer");
+}
+
+/** "Try the demo": creates a temporary, pre-filled account and signs in. */
+export async function startDemo() {
+  const response = await fetch(`${API_BASE}/users/guest`, { method: "POST" });
+  if (!response.ok) {
+    const body = await response.json().catch(() => ({}));
+    if (response.status === 429) throw new Error("Too many demo accounts from this device. Please try again later.");
+    throw new Error(body.detail || "Couldn't start the demo");
+  }
+  storeToken(await response.json());
+}
+
+/** Keep the demo: add a name, email and password; the data stays. */
+export async function upgradeDemo(name, email, password) {
+  const response = await fetch(`${API_BASE}/users/me/upgrade`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json", Authorization: `Bearer ${getToken()}` },
+    body: JSON.stringify({ name, email, password }),
+  });
+  if (!response.ok) {
+    const body = await response.json().catch(() => ({}));
+    const detail = Array.isArray(body.detail)
+      ? body.detail.map(d => (d.msg || "").replace(/^Value error, /, "")).join(" ")
+      : body.detail;
+    throw new Error(detail || "Couldn't create the account");
+  }
+  storeToken(await response.json());
+}
