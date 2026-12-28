@@ -46,7 +46,7 @@ def test_schema_rejects_out_of_range(amount):
         schemas.ExpenseCreate(category_id=1, amount=amount, description="d")
 
 
-@pytest.mark.parametrize("amount", [0, -1, 1000000.01, 2000000])
+@pytest.mark.parametrize("amount", [0, -1, 1000000.01, 2000000, 10000000000, "1e20"])
 def test_create_rejects_with_clear_422(ctx, amount):
     client, ids = ctx
     r = client.post("/expenses", json=_body(ids, amount))
@@ -61,7 +61,7 @@ def test_create_accepts_max(ctx):
     assert r.json()["amount"] == 1000000.0
 
 
-@pytest.mark.parametrize("amount", [0, 1000000.01])
+@pytest.mark.parametrize("amount", [0, 1000000.01, 10000000000])
 def test_update_rejects_with_clear_422(ctx, amount):
     client, ids = ctx
     created = client.post("/expenses", json=_body(ids, 25)).json()
