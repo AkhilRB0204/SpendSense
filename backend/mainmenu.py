@@ -15,6 +15,7 @@ from fastapi import Request
 
 
 import csv_import
+import bills
 import auth  # Import the module, not individual functions yet
 from database import models, database, schemas, crud
 from database.database import engine, SessionLocal
@@ -167,9 +168,10 @@ def delete_category_endpoint(
     if not category:
         raise HTTPException(status_code=404, detail="Category not found")
     in_use = db.query(models.Expense.expense_id).filter(models.Expense.category_id == category_id).first() or \
-        db.query(models.Budget.budget_id).filter(models.Budget.category_id == category_id).first()
+        db.query(models.Budget.budget_id).filter(models.Budget.category_id == category_id).first() or \
+        db.query(models.RecurringBill.bill_id).filter(models.RecurringBill.category_id == category_id).first()
     if in_use:
-        raise HTTPException(status_code=400, detail="Category is in use by expenses or budgets")
+        raise HTTPException(status_code=400, detail="Category is in use by expenses, budgets or bills")
     db.delete(category)
     db.commit()
     return category
@@ -348,6 +350,117 @@ def import_commit(
         db.rollback()
         raise HTTPException(status_code=500, detail="Import failed; nothing was saved")
     return {"imported": len(new), "skipped_duplicates": len(skipped), "skipped_rows": skipped}
+
+# RECURRING BILLS
+# Every query goes through bills.user_bills / bills.get_user_bill, which filter by the logged-in
+# user; another user's bill id behaves exactly like one that doesn't exist (404).
+
+def _bill_response(b: models.RecurringBill) -> dict:
+    return {"bill_id": b.bill_id, "name": b.name, "amount": b.amount, "category_id": b.category_id,
+            "category_name": b.category.name if b.category else None, "frequency": b.frequency,
+            "next_due_date": b.next_due_date, "is_active": b.is_active}
+
+
+def _own_bill_or_404(db: Session, bill_id: int, user_id: int) -> models.RecurringBill:
+    bill = bills.get_user_bill(db, bill_id, user_id)
+    if not bill:
+        raise HTTPException(status_code=404, detail="Bill not found")
+    return bill
+
+
+def _own_category_or_404(db: Session, category_id: int, user_id: int):
+    if not crud.get_user_category(db, category_id, user_id):
+        raise HTTPException(status_code=404, detail="Category not found")
+
+
+@app.get("/bills", response_model=List[schemas.BillResponse])
+def list_bills(db: Session = Depends(get_db), current_user: dict = Depends(auth.get_current_user)):
+    return [_bill_response(b) for b in bills.user_bills(db, current_user["user_id"])]
+
+
+@app.post("/bills", response_model=schemas.BillResponse, status_code=201)
+def create_bill(bill: schemas.BillCreate, db: Session = Depends(get_db),
+                current_user: dict = Depends(auth.get_current_user)):
+    uid = current_user["user_id"]
+    _own_category_or_404(db, bill.category_id, uid)
+    b = models.RecurringBill(user_id=uid, category_id=bill.category_id, name=bill.name, amount=bill.amount,
+                             frequency=bill.frequency, next_due_date=bill.next_due_date,
+                             anchor_day=bill.next_due_date.day, is_active=bill.is_active)
+    db.add(b)
+    db.commit()
+    db.refresh(b)
+    return _bill_response(b)
+
+
+@app.get("/bills/upcoming", response_model=schemas.UpcomingBills)
+def upcoming_bills(days: int = Query(bills.UPCOMING_DAYS, ge=1, le=366), db: Session = Depends(get_db),
+                   current_user: dict = Depends(auth.get_current_user)):
+    """Unpaid occurrences of active bills due within `days` (overdue ones included) and their total."""
+    return bills.upcoming(db, current_user["user_id"], days=days)
+
+
+@app.get("/bills/suggestions", response_model=List[schemas.BillSuggestion])
+def bill_suggestions(db: Session = Depends(get_db), current_user: dict = Depends(auth.get_current_user)):
+    """Expenses that look recurring. Suggestions only: the user creates a bill with POST /bills."""
+    return bills.suggestions_for_user(db, current_user["user_id"])
+
+
+@app.put("/bills/{bill_id}", response_model=schemas.BillResponse)
+def update_bill(bill_id: int, update: schemas.BillUpdate, db: Session = Depends(get_db),
+                current_user: dict = Depends(auth.get_current_user)):
+    uid = current_user["user_id"]
+    b = _own_bill_or_404(db, bill_id, uid)
+    fields = update.model_dump(exclude_unset=True)
+    if any(fields.get(k) is None for k in fields):
+        raise HTTPException(status_code=422, detail="Fields can't be set to null")
+    if "category_id" in fields:
+        _own_category_or_404(db, fields["category_id"], uid)
+    for k, v in fields.items():
+        setattr(b, k, v)
+    if "next_due_date" in fields:
+        b.anchor_day = fields["next_due_date"].day
+    db.commit()
+    db.refresh(b)
+    return _bill_response(b)
+
+
+@app.delete("/bills/{bill_id}", response_model=schemas.BillResponse)
+def delete_bill(bill_id: int, db: Session = Depends(get_db), current_user: dict = Depends(auth.get_current_user)):
+    """Deletes the bill only. Expenses created by paying it are ordinary expenses and stay."""
+    b = _own_bill_or_404(db, bill_id, current_user["user_id"])
+    resp = _bill_response(b)
+    db.delete(b)
+    db.commit()
+    return resp
+
+
+@app.post("/bills/{bill_id}/pay", response_model=schemas.BillPayResult)
+def pay_bill(bill_id: int, pay: schemas.BillPay = None, db: Session = Depends(get_db),
+             current_user: dict = Depends(auth.get_current_user)):
+    """Record the next occurrence as paid: create the matching expense and move the due date
+    forward one period, in one transaction."""
+    pay = pay or schemas.BillPay()
+    uid = current_user["user_id"]
+    b = _own_bill_or_404(db, bill_id, uid)
+    if not b.is_active:
+        raise HTTPException(status_code=409, detail="This bill is paused; resume it before marking it paid")
+    if pay.due_date and pay.due_date != b.next_due_date:
+        raise HTTPException(status_code=409, detail=f"This bill's next due date is now {b.next_due_date.isoformat()}; "
+                                                    "it may already have been paid")
+    _own_category_or_404(db, b.category_id, uid)
+    paid_on = pay.paid_on or bills.utc_today()
+    expense = models.Expense(user_id=uid, category_id=b.category_id, amount=b.amount, description=b.name,
+                             expense_date=datetime.combine(paid_on, datetime.min.time()))
+    db.add(expense)
+    b.next_due_date = bills.advance(b.next_due_date, b.frequency, b.anchor_day)
+    try:
+        db.commit()
+    except Exception:
+        db.rollback()
+        raise HTTPException(status_code=500, detail="Couldn't record the payment; nothing was changed")
+    db.refresh(b)
+    db.refresh(expense)
+    return {"bill": _bill_response(b), "expense": expense}
 
 # BUDGETS
 @app.post("/budgets", response_model=schemas.BudgetResponse)
