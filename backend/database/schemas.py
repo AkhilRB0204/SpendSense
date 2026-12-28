@@ -53,6 +53,19 @@ class UserCreate(BaseModel):
     email: EmailStr
     password: str  # hashed password expected
 
+class GuestUpgrade(BaseModel):
+    """Turn a demo guest into a real account; same rules as sign-up."""
+    name: str
+    email: EmailStr
+    password: str
+
+
+class GuestTokenResponse(BaseModel):
+    access_token: str
+    token_type: str = "bearer"
+    expires_at: Optional[datetime] = None   # guests: when the demo and its data are deleted
+
+
 class UserLogin(BaseModel):
     email: str
     password: str
@@ -61,6 +74,9 @@ class UserResponse(BaseModel):
     user_id: int
     name: str
     email: str
+    # Demo guests only; registered accounts get false / null
+    is_guest: bool = False
+    guest_expires_at: Optional[datetime] = None
 
     model_config = ConfigDict(from_attributes=True)
 

@@ -1,5 +1,6 @@
 from sqlalchemy import Boolean, Column, Date, Integer, String, Float, Numeric, ForeignKey, DateTime, Index, UniqueConstraint
 from sqlalchemy.orm import relationship, declarative_base
+from sqlalchemy.sql import false
 from datetime import datetime
 
 Base = declarative_base()
@@ -22,6 +23,12 @@ class User(Base):
     email = Column(String, unique=True, index=True, nullable=False)
     password = Column(String, nullable=False) # hashed password
     deleted_at = Column(DateTime, nullable=True) # delete column
+    # "Try the demo" guests (see guest.py): deleted with all their data at guest_expires_at
+    is_guest = Column(Boolean, nullable=False, default=False, server_default=false())
+    guest_expires_at = Column(DateTime, nullable=True)
+    # Guests' daily Claude-reply allowance for the chatbot
+    ai_replies_date = Column(Date, nullable=True)
+    ai_replies_used = Column(Integer, nullable=False, default=0, server_default="0")
     chats = relationship("ChatMessage", back_populates="user") # allows a user object to access its chat messages via user.chats
     budgets = relationship("Budget", back_populates="user")
 

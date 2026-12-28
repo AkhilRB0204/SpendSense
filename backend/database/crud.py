@@ -60,7 +60,8 @@ def get_user_by_id(db: Session, user_id: int):
 def verify_user_credentials(db: Session, email: str, password: str):
     # Verify user credentials; return user if valid, else None
     user = get_user_by_email(db, email)
-    if user and verify_password(password, user.password):
+    # Demo guests have no usable password; they only ever sign in through POST /users/guest
+    if user and not user.is_guest and verify_password(password, user.password):
         return user
     return None
 

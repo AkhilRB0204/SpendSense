@@ -16,6 +16,7 @@ from fastapi import Request
 
 import csv_import
 import bills
+import guest
 import auth  # Import the module, not individual functions yet
 from database import models, database, schemas, crud
 from database.database import engine, SessionLocal
@@ -54,6 +55,11 @@ app.add_middleware(
 models.Base.metadata.create_all(bind=engine)
 run_migrations(engine)
 
+# Demo guests whose 24 hours are up are deleted on startup, on every new guest, and are refused
+# by auth in between (there is no background scheduler in this app).
+with SessionLocal() as _db:
+    guest.cleanup_expired_guests(_db)
+
 # Dependency: get DB session
 def get_db():
     db = database.SessionLocal()
@@ -78,6 +84,38 @@ def create_user(request: Request, user: schemas.UserCreate, db: Session = Depend
         raise HTTPException(status_code=400, detail="User already exists")
 
     return crud.create_user(db, user.name, user.email, user.password)
+
+
+# Guest creation per visitor (client IP), on top of the global per-endpoint limits
+GUEST_RATE_LIMIT = "3/hour;10/day"
+
+
+@app.post("/users/guest", response_model=schemas.GuestTokenResponse)
+@limiter.limit(GUEST_RATE_LIMIT)
+def create_guest_session(request: Request, db: Session = Depends(get_db)):
+    """'Try the demo': a temporary, seeded account, signed in with a normal JWT that lasts as
+    long as the demo (24 hours). No email or password."""
+    user = guest.create_guest(db)
+    token = auth.create_access_token(data={"sub": user.email},
+                                     expires_delta=user.guest_expires_at - guest.utcnow())
+    return {"access_token": token, "token_type": "bearer", "expires_at": user.guest_expires_at}
+
+
+@app.post("/users/me/upgrade", response_model=schemas.GuestTokenResponse)
+@limiter.limit("5/minute")
+def upgrade_guest_account(request: Request, body: schemas.GuestUpgrade, db: Session = Depends(get_db),
+                          current_user: dict = Depends(auth.get_current_user)):
+    """Keep the demo: add an email and password; the account and all its data become permanent.
+    Returns a new token because tokens identify users by email."""
+    user = crud.get_user_by_id(db, current_user["user_id"])
+    if not user or not user.is_guest:
+        raise HTTPException(status_code=400, detail="Only demo accounts can be upgraded")
+    auth.validate_email(body.email)
+    auth.validate_password(body.password)
+    if crud.get_user_by_email(db, body.email, include_deleted=True):
+        raise HTTPException(status_code=400, detail="User already exists")
+    user = guest.upgrade_guest(db, user, body.name, body.email, body.password)
+    return {"access_token": auth.create_access_token(data={"sub": user.email}), "token_type": "bearer"}
 
 
 @app.post("/users/login")
@@ -106,6 +144,8 @@ def update_user_endpoint(
     current_user: dict = Depends(auth.get_current_user)
 ):
     _require_self(user_id, current_user)
+    if (u := crud.get_user_by_id(db, user_id)) and u.is_guest:
+        raise HTTPException(status_code=400, detail="Demo accounts can't be edited; create an account to keep your data")
     auth.validate_email(user_update.email)
     auth.validate_password(user_update.password)
     existing = crud.get_user_by_email(db, user_update.email, include_deleted=True)
@@ -625,7 +665,14 @@ def ai_query(
 
     # Expense logging needs the structured confirm flow; everything else gets a Claude-written reply.
     # The rule-based result is kept for chart data and as the fallback if the LLM is unavailable.
-    if llm_enabled() and parsed_intent.intent != IntentType.create_expense:
+    # Demo guests get a small daily allowance of Claude-written replies; after that the
+    # rule-based answer (computed the same way, at no cost) is returned with a note.
+    wants_llm = llm_enabled() and parsed_intent.intent != IntentType.create_expense
+    if wants_llm and not guest.take_ai_reply(db, user):
+        wants_llm = False
+        result.response += (f"\n\n(Demo accounts get {guest.GUEST_DAILY_AI_REPLIES} AI-written replies a day; "
+                            "this answer comes from SpendSense's built-in calculator. Create an account for more.)")
+    if wants_llm:
         reply = generate_llm_reply(
             query=ai_request.query,
             financial_context=build_financial_context(db, current_user['user_id']),
