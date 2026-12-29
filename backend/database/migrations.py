@@ -23,6 +23,7 @@ def run_migrations(engine: Engine) -> None:
     migrate_budget_start_dates(engine)
     migrate_amounts_to_numeric(engine)
     migrate_user_guest_columns(engine)
+    migrate_user_monthly_savings(engine)
 
 
 def migrate_user_guest_columns(engine: Engine) -> None:
@@ -46,6 +47,19 @@ def migrate_user_guest_columns(engine: Engine) -> None:
         for name, ddl in missing:
             conn.execute(text(f"ALTER TABLE users ADD COLUMN {name} {ddl}"))
     logger.info("Added users columns for demo guests: %s", ", ".join(n for n, _ in missing))
+
+
+def migrate_user_monthly_savings(engine: Engine) -> None:
+    """Add users.monthly_savings (savings-goal forecast). Existing users get NULL: no forecast
+    until they set it. The goal tables themselves are new, so create_all() makes them. Runs once."""
+    insp = inspect(engine)
+    if "users" not in insp.get_table_names():
+        return
+    if "monthly_savings" in {c["name"] for c in insp.get_columns("users")}:
+        return
+    with engine.begin() as conn:
+        conn.execute(text("ALTER TABLE users ADD COLUMN monthly_savings NUMERIC(12, 2)"))
+    logger.info("Added users.monthly_savings for savings goals")
 
 
 # Largest value NUMERIC(12, 2) holds is 9,999,999,999.99. Anything at or above this rounds

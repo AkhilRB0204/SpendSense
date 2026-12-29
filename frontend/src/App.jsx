@@ -6,10 +6,13 @@ import {
 import {
   DollarSign, TrendingUp, Calendar, CreditCard, MessageCircle,
   PlusCircle, Target, Menu, X, LogOut, Send, Trash2, Download,
-  Search, ChevronLeft, ChevronRight, AlertTriangle, Bookmark, Check, Pencil, Upload, Repeat
+  Search, ChevronLeft, ChevronRight, AlertTriangle, Bookmark, Check, Pencil, Upload, Repeat, PiggyBank
 } from 'lucide-react';
 import ImportExpenses from './ImportExpenses';
 import Bills from './Bills';
+import Goals, { ProgressBar } from './Goals';
+import { DISCLAIMER as GOALS_DISCLAIMER } from './utils/goals';
+import { goalsSummary } from './services/goalsApi';
 import { readError } from './services/api';
 import { startDemo, upgradeDemo } from './services/auth';
 import { formatCurrency, pluralize, todayMDY } from './utils/format';
@@ -257,6 +260,7 @@ export default function App() {
         {currentPage === 'expenses'  && <Expenses  user={user} />}
         {currentPage === 'budgets'   && <Budgets   user={user} />}
         {currentPage === 'bills'     && <Bills />}
+        {currentPage === 'goals'     && <Goals />}
         {currentPage === 'import'    && <ImportExpenses />}
         {currentPage === 'ai-chat'   && <AIChat    user={user} />}
       </main>
@@ -334,6 +338,7 @@ function Navigation({ currentPage, setCurrentPage, onLogout, user }) {
     { id: 'expenses',  label: 'Expenses',     icon: DollarSign },
     { id: 'budgets',   label: 'Budgets',      icon: Target },
     { id: 'bills',     label: 'Bills',        icon: Repeat },
+    { id: 'goals',     label: 'Goals',        icon: PiggyBank },
     { id: 'import',    label: 'Import',       icon: Upload },
     { id: 'ai-chat',   label: 'AI Assistant', icon: MessageCircle }
   ];
@@ -596,6 +601,8 @@ function Dashboard({ user }) {
   const [overallBudget, setOverallBudget] = useState(null);
   const [loading, setLoading]       = useState(true);
 
+  const [goals, setGoals] = useState(null);   // savings goals summary card
+  useEffect(() => { goalsSummary().then(setGoals).catch(err => console.error('Goals load failed:', err)); }, []);
   useEffect(() => { loadDashboard(); }, [selectedMonth, selectedYear]);
   useEffect(() => {
     fetchMonthlyTrend(trendMonths)
@@ -697,6 +704,25 @@ function Dashboard({ user }) {
           <p className="text-sm text-gray-500 mt-2">Active this month</p>
         </div>
       </div>
+
+      {/* Savings goals summary: figures and forecast sentence come from the server */}
+      {goals && goals.count > 0 && (
+        <div className="bg-white rounded-xl p-6 shadow-lg border border-gray-100">
+          <div className="flex items-center justify-between mb-3">
+            <h3 className="text-gray-600 font-medium">Savings goals</h3>
+            <PiggyBank className="w-8 h-8 text-indigo-500" />
+          </div>
+          <p className="text-2xl font-bold text-gray-900">
+            {formatCurrency(goals.total_saved)} <span className="text-base font-normal text-gray-500">of {formatCurrency(goals.total_target)} across {pluralize(goals.count, 'goal')}</span>
+          </p>
+          <div className="mt-3">
+            <ProgressBar percent={goals.total_target > 0 ? goals.total_saved / goals.total_target * 100 : 0}
+              status={goals.next_goal?.forecast.status || 'reached'} />
+          </div>
+          {goals.next_goal && <p className="mt-3 text-sm text-gray-800">{goals.next_goal.forecast.sentence}</p>}
+          <p className="mt-2 text-xs text-gray-500">{GOALS_DISCLAIMER}</p>
+        </div>
+      )}
 
       {/* Charts row */}
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">

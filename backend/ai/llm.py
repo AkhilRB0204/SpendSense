@@ -38,6 +38,9 @@ If the user wants to log an expense, tell them to phrase it like "I spent $45 on
 # model sees only that calculation (no wider snapshot) and may only phrase it.
 FACTS_ONLY_PROMPT = """The <app_calculation> below holds every figure you may use for this answer: the month totals (for the named category, if any), the categories with the largest month-over-month increases, and any budgets over or near their limit. Phrase the comparison, then, if the user asked where to cut back, give brief advice based only on those categories and budgets. Do not mention any category, amount, month or budget that isn't in the calculation, and don't do new arithmetic beyond what it shows. If it says a category doesn't exist, say so and list the user's categories."""
 
+# Savings goals: the forecasts are computed by the app; the model may only phrase them.
+GOALS_FACTS_PROMPT = """The <app_calculation> below holds every figure you may use for this answer: each savings goal's target, amount saved, remaining amount, status (reached, ahead, on_track, behind, target_date_passed or no_forecast), projected date and, for goals that are behind, the monthly amount it would take. Summarize where the user stands in a few sentences using only those figures. Do not compute new dates or amounts, don't recommend investments or financial products, and don't add a disclaimer (the app adds one)."""
+
 _client: Optional[anthropic.Anthropic] = None
 
 
@@ -177,6 +180,7 @@ def generate_llm_reply(
     history: Optional[List[str]] = None,
     computed: Optional[Dict[str, Any]] = None,
     facts_only: bool = False,
+    facts_prompt: Optional[str] = None,
 ) -> Optional[str]:
     """Ask Claude to answer the user's question. Returns None if the call fails.
     facts_only: answer from `computed` alone (no spending snapshot, no chat history)."""
@@ -194,7 +198,7 @@ def generate_llm_reply(
         response = _get_client().messages.create(
             model=MODEL,
             max_tokens=1500,
-            system=SYSTEM_PROMPT + ("\n\n" + FACTS_ONLY_PROMPT if facts_only else ""),
+            system=SYSTEM_PROMPT + ("\n\n" + (facts_prompt or FACTS_ONLY_PROMPT) if facts_only else ""),
             messages=messages,
             output_config={"effort": "low"},
         )

@@ -29,6 +29,8 @@ class User(Base):
     # Guests' daily Claude-reply allowance for the chatbot
     ai_replies_date = Column(Date, nullable=True)
     ai_replies_used = Column(Integer, nullable=False, default=0, server_default="0")
+    # "How much I can save per month", used by the savings-goal forecast (no income tracking)
+    monthly_savings = Column(Numeric(12, 2), nullable=True)
     chats = relationship("ChatMessage", back_populates="user") # allows a user object to access its chat messages via user.chats
     budgets = relationship("Budget", back_populates="user")
 
@@ -142,3 +144,33 @@ class RecurringBill(Base):
     updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
 
     category = relationship("Category")
+
+
+class SavingsGoal(Base):
+    """A savings target. Progress is never stored: it is always SUM(contributions), computed in
+    SQL when read (see goals.py), so it can't drift from the contributions."""
+    __tablename__ = "savings_goals"
+
+    goal_id = Column(Integer, primary_key=True, index=True)
+    user_id = Column(Integer, ForeignKey("users.user_id"), nullable=False, index=True)
+    name = Column(String(100), nullable=False)
+    target_amount = Column(Numeric(12, 2), nullable=False)  # exact cents, never float
+    target_date = Column(Date, nullable=False)
+    created_at = Column(DateTime, default=datetime.utcnow)
+    updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
+    deleted_at = Column(DateTime, nullable=True)  # soft delete, like expenses and budgets
+
+
+class GoalContribution(Base):
+    """Money put towards a goal. Always positive; corrections are edits or deletes."""
+    __tablename__ = "goal_contributions"
+    __table_args__ = (Index("ix_goal_contributions_goal_id_date", "goal_id", "contributed_on"),)
+
+    contribution_id = Column(Integer, primary_key=True, index=True)
+    goal_id = Column(Integer, ForeignKey("savings_goals.goal_id"), nullable=False, index=True)
+    user_id = Column(Integer, ForeignKey("users.user_id"), nullable=False, index=True)
+    amount = Column(Numeric(12, 2), nullable=False)
+    contributed_on = Column(Date, nullable=False)
+    note = Column(String(255), nullable=True)
+    created_at = Column(DateTime, default=datetime.utcnow)
+    updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
