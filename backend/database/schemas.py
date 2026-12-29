@@ -131,6 +131,7 @@ class ImportRow(BaseModel):
     description: str = Field(min_length=1, max_length=500)
     amount: ExpenseAmountIn
     category_id: int
+    keep_duplicate: bool = False  # the user reviewed a flagged duplicate and chose to keep it
 
 
 class ImportCommit(BaseModel):

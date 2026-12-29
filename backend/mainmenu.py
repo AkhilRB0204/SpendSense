@@ -3,7 +3,7 @@ from fastapi.security import OAuth2PasswordRequestForm
 from sqlalchemy.orm import Session
 from sqlalchemy import func
 from datetime import datetime, timedelta, time
-from typing import List
+from typing import List, Literal, Optional
 import os
 from dotenv import load_dotenv
 
@@ -329,7 +329,11 @@ async def import_parse(
     request: Request,
     date_col: int = Query(..., ge=0),
     description_col: int = Query(..., ge=0),
-    amount_col: int = Query(..., ge=0),
+    amount_col: Optional[int] = Query(None, ge=0),
+    debit_col: Optional[int] = Query(None, ge=0),
+    credit_col: Optional[int] = Query(None, ge=0),
+    amount_mode: Literal["single", "debit_credit"] = "single",
+    amount_format: Literal["dot", "comma"] = "dot",
     day_first: bool = False,
     positive_is_spending: bool = False,
     db: Session = Depends(get_db),
@@ -339,10 +343,17 @@ async def import_parse(
     duplicate flag, plus the rows that couldn't be parsed and why. Nothing is saved."""
     headers, records = _read_csv_or_400(await _read_csv_body(request))
     uid = current_user["user_id"]
-    mapping = {"date": date_col, "description": description_col, "amount": amount_col}
+    mapping = {"date": date_col, "description": description_col}
+    if amount_mode == "debit_credit":
+        if debit_col is None or credit_col is None:
+            raise HTTPException(status_code=400, detail="Choose a column for date, description, debit and credit")
+        mapping.update(debit=debit_col, credit=credit_col)
+    else:
+        mapping["amount"] = amount_col
     try:
         result = csv_import.parse_rows(headers, records, mapping, _user_categories(db, uid), set(),
-                                       day_first=day_first, positive_is_spending=positive_is_spending)
+                                       day_first=day_first, positive_is_spending=positive_is_spending,
+                                       amount_format=amount_format)
     except csv_import.CsvImportError as e:
         raise HTTPException(status_code=400, detail=str(e))
     keys = _existing_expense_keys(db, uid, [datetime.fromisoformat(r["date"]).date() for r in result["rows"]])
@@ -360,7 +371,7 @@ def import_commit(
 ):
     """Save the reviewed rows for the logged-in user in one transaction: all or nothing.
     Rows matching an existing expense or an earlier row in the same upload (same date, amount
-    and description) are skipped."""
+    and normalized description) are skipped unless the user chose to keep them."""
     uid = current_user["user_id"]
     owned = {cid for cid, _ in _user_categories(db, uid)}
     bad = [r.row for r in payload.rows if r.category_id not in owned]
@@ -376,7 +387,7 @@ def import_commit(
     new, skipped = [], []
     for r, desc in cleaned:
         key = csv_import.duplicate_key(r.date, r.amount, desc)
-        if key in keys:  # matches an existing expense or an earlier row in this upload
+        if key in keys and not r.keep_duplicate:  # matches an existing expense or an earlier row in this upload
             skipped.append(r.row)
             continue
         keys.add(key)

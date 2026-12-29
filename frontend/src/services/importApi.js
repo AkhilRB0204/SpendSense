@@ -30,9 +30,15 @@ export function previewCsv(file) {
   return request('/expenses/import/preview', csvBody(file), "Couldn't read this file");
 }
 
-export function parseCsv(file, mapping, { dayFirst, positiveIsSpending }) {
+// amountMode: 'single' (one amount column) or 'debit_credit' (separate debit and credit columns)
+// amountFormat: 'dot' ("1,234.56") or 'comma' ("1.234,56")
+export function parseCsv(file, mapping, { dayFirst, positiveIsSpending, amountMode, amountFormat }) {
+  const cols = amountMode === 'debit_credit'
+    ? { debit_col: mapping.debit, credit_col: mapping.credit }
+    : { amount_col: mapping.amount };
   const q = new URLSearchParams({
-    date_col: mapping.date, description_col: mapping.description, amount_col: mapping.amount,
+    date_col: mapping.date, description_col: mapping.description, ...cols,
+    amount_mode: amountMode, amount_format: amountFormat,
     day_first: dayFirst, positive_is_spending: positiveIsSpending,
   });
   return request(`/expenses/import/parse?${q}`, csvBody(file), "Couldn't parse this file");

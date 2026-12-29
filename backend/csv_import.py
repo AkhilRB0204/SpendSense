@@ -9,6 +9,7 @@ Every cell is untrusted text; it is cleaned here and rendered as plain text by t
 import csv
 import io
 import re
+import unicodedata
 from datetime import date, datetime
 from decimal import Decimal, InvalidOperation
 
@@ -20,6 +21,8 @@ MAX_COLUMNS = 100
 MAX_CELL_CHARS = 500
 MAX_DESCRIPTION_CHARS = 255
 PREVIEW_ROWS = 10
+FORMAT_GUESS_ROWS = 50   # rows sampled to guess each column's amount format
+AMOUNT_FORMATS = ("dot", "comma")   # "1,234.56" / "1.234,56"
 
 
 class CsvImportError(ValueError):
@@ -136,12 +139,32 @@ def guess_mapping(headers):
     return mapping
 
 
+_DEBIT = re.compile(r"debit|withdrawal|money\s*out|paid\s*out|spent", re.I)
+_CREDIT = re.compile(r"credit|deposit|money\s*in|paid\s*in|refund", re.I)
+
+
+def guess_debit_credit(headers):
+    """{"debit": i, "credit": j} when the file has separate debit and credit columns, else None."""
+    find = lambda rx: next((i for i, h in enumerate(headers) if rx.search(h) and not is_sensitive_header(h)), None)
+    debit, credit = find(_DEBIT), find(_CREDIT)
+    return {"debit": debit, "credit": credit} if None not in (debit, credit) and debit != credit else None
+
+
+def is_debit_credit(mapping) -> bool:
+    return mapping.get("debit") is not None or mapping.get("credit") is not None
+
+
 def validate_mapping(headers, mapping):
-    cols = [mapping.get(f) for f in ("date", "description", "amount")]
+    if is_debit_credit(mapping):
+        fields, names = ("date", "description", "debit", "credit"), "date, description, debit and credit"
+    else:
+        fields, names = ("date", "description", "amount"), "date, description and amount"
+    cols = [mapping.get(f) for f in fields]
     if any(c is None for c in cols):
-        raise CsvImportError("Choose a column for date, description and amount")
-    if len(set(cols)) != 3:
-        raise CsvImportError("Date, description and amount must be three different columns")
+        raise CsvImportError(f"Choose a column for {names}")
+    if len(set(cols)) != len(cols):
+        raise CsvImportError(("Date, description, debit and credit must be four different columns"
+                              if len(cols) == 4 else "Date, description and amount must be three different columns"))
     if any(c < 0 or c >= len(headers) for c in cols):
         raise CsvImportError("A mapped column doesn't exist in this file")
 
@@ -177,39 +200,80 @@ def parse_date(value: str, day_first: bool = False) -> date:
 
 # ---------------------------------------------------------------- amounts
 
-_NUMBER = re.compile(r"^(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?$")
+_NUMBER = {
+    "dot": re.compile(r"^(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?$"),     # 1,234.56
+    "comma": re.compile(r"^(?:\d{1,3}(?:\.\d{3})+|\d+)(?:,\d+)?$"),   # 1.234,56
+}
+_FORMAT_LABEL = {"dot": "1,234.56", "comma": "1.234,56"}
+_CURRENCY_CODE = re.compile(r"(?i)(?<![a-z])(usd|cad|aud|nzd|eur|gbp|chf|jpy|inr|sek|nok|dkk|mxn|brl|zar)(?![a-z])")
 
 
-def parse_amount(value: str, positive_is_spending: bool = False) -> Decimal:
-    """Return the spending amount as a positive Decimal, or raise ValueError(reason).
+def _strip_currency(value: str) -> str:
+    """Drop currency codes and symbols ($, €, £, ¥, ₹, ...) and every kind of space
+    (including the non-breaking and thin spaces used as thousands separators)."""
+    s = _CURRENCY_CODE.sub("", value)
+    return "".join(c for c in s if not c.isspace() and unicodedata.category(c) != "Sc")
 
-    Accepts $ and other currency marks, thousands commas, and negatives written as
-    -12.50, $-12.50, -$12.50, (12.50), 12.50- or 12.50 DR. By default (most bank
-    exports) negative = money out = spending, and positive amounts are deposits/refunds.
-    """
-    s = value.strip()
-    if not s:
-        raise ValueError("Amount is empty")
-    negative = False
+
+def _split_sign(value: str):
+    """Return (digits-and-separators, negative, credit_marker) for an amount cell."""
+    s = _strip_currency(value.strip())
+    negative = credit = False
     if s.startswith("(") and s.endswith(")"):
         negative, s = True, s[1:-1]
-    s = re.sub(r"(?i)\b(usd|cad|aud|eur|gbp)\b|[$€£¥\s]", "", s)
     if re.search(r"(?i)dr$", s):
         negative, s = True, s[:-2]
     elif re.search(r"(?i)cr$", s):
-        s = s[:-2]
+        credit, s = True, s[:-2]
     if s.startswith("-"):
         negative, s = True, s[1:]
     elif s.endswith("-"):
         negative, s = True, s[:-1]
     elif s.startswith("+"):
         s = s[1:]
-    if not _NUMBER.match(s):
-        raise ValueError(f"Unrecognized amount '{value}'")
+    return s, negative, credit
+
+
+def parse_number(value: str, amount_format: str = "dot"):
+    """Parse an amount cell into (magnitude, negative). Raises ValueError(reason)."""
+    if amount_format not in AMOUNT_FORMATS:
+        raise ValueError(f"Unknown amount format '{amount_format}'")
+    if not value.strip():
+        raise ValueError("Amount is empty")
+    s, negative, _ = _split_sign(value)
+    if not _NUMBER[amount_format].match(s):
+        raise ValueError(f"Unrecognized amount '{value}' (amount format {_FORMAT_LABEL[amount_format]})")
+    if amount_format == "comma":
+        s = s.replace(".", "").replace(",", ".")
+    else:
+        s = s.replace(",", "")
     try:
-        amount = Decimal(s.replace(",", ""))
+        return Decimal(s), negative
     except InvalidOperation:
         raise ValueError(f"Unrecognized amount '{value}'")
+
+
+def guess_amount_format(values) -> str:
+    """"comma" if the sample reads as 1.234,56-style numbers, else "dot". Ambiguous values
+    (e.g. "1,234" or "1.500", which work either way) don't count; the user can always override."""
+    votes = {"dot": 0, "comma": 0}
+    for v in values:
+        s = _split_sign(v)[0]
+        if re.fullmatch(r"\d+(?:\.\d{3})*,\d{1,2}|\d{1,3}(?:\.\d{3}){2,}", s):
+            votes["comma"] += 1
+        elif re.fullmatch(r"\d+(?:,\d{3})*\.\d{1,2}|\d{1,3}(?:,\d{3}){2,}", s):
+            votes["dot"] += 1
+    return "comma" if votes["comma"] > votes["dot"] else "dot"
+
+
+def parse_amount(value: str, positive_is_spending: bool = False, amount_format: str = "dot") -> Decimal:
+    """Return the spending amount as a positive Decimal, or raise ValueError(reason).
+
+    Accepts currency codes and symbols, spaces, thousands separators (per amount_format), and
+    negatives written as -12.50, $-12.50, -$12.50, (12.50), 12.50- or 12.50 DR. By default (most
+    bank exports) negative = money out = spending, and positive amounts are deposits/refunds.
+    """
+    amount, negative = parse_number(value, amount_format)
     # Same rule as manual entry (> 0, <= 1,000,000.00, whole cents), same message
     amount = validate_expense_amount(amount)
     is_spending = negative != positive_is_spending  # XOR
@@ -217,6 +281,26 @@ def parse_amount(value: str, positive_is_spending: bool = False) -> Decimal:
         kind = "positive" if not negative else "negative"
         raise ValueError(f"Amount is {kind}, which this file uses for deposits or refunds, not spending")
     return amount
+
+
+def parse_debit_credit(debit: str, credit: str, amount_format: str = "dot") -> Decimal:
+    """Separate debit and credit columns: a debit is spending (its sign is ignored, since banks
+    write debits either way); a credit is a deposit or refund and is rejected with a reason.
+    Exactly one of the two must hold a value; a 0 / 0.00 counts as empty."""
+    def value(cell):
+        if not cell.strip():
+            return None
+        n, _ = parse_number(cell, amount_format)
+        return None if n == 0 else n
+
+    d, c = value(debit), value(credit)
+    if d is None and c is None:
+        raise ValueError("Debit and credit are both empty")
+    if d is not None and c is not None:
+        raise ValueError("Both debit and credit have a value; expected one or the other")
+    if c is not None:
+        raise ValueError("Amount is in the credit column, which is for deposits or refunds, not spending")
+    return validate_expense_amount(d)
 
 
 # ---------------------------------------------------------------- categories
@@ -284,8 +368,13 @@ def clean_description(value: str) -> str:
     return re.sub(r"\s+", " ", redact(clean_cell(value))).strip()[:MAX_DESCRIPTION_CHARS]
 
 
+def normalize_description(description: str) -> str:
+    """Lowercase, punctuation dropped, whitespace collapsed: "STARBUCKS #12" == "Starbucks 12"."""
+    return " ".join(re.sub(r"[^\w\s]|_", " ", description.lower()).split())
+
+
 def duplicate_key(d: date, amount: Decimal, description: str):
-    return (d, Decimal(amount).quantize(Decimal("0.01")), description.strip().lower())
+    return (d, Decimal(amount).quantize(Decimal("0.01")), normalize_description(description))
 
 
 def preview(headers, records):
@@ -295,22 +384,34 @@ def preview(headers, records):
                  for _, cells in records[:PREVIEW_ROWS]],
         "total_rows": len(records),
         "mapping": guess_mapping(headers),
+        # Separate debit/credit columns, if the headers look like it; the user can switch modes
+        "debit_credit": guess_debit_credit(headers),
+        # Guessed amount format for every column, so the UI can follow whichever column is chosen
+        "amount_formats": [guess_amount_format([cells[i] for _, cells in records[:FORMAT_GUESS_ROWS]
+                                                if i < len(cells) and cells[i].strip()])
+                           for i in range(len(headers))],
     }
 
 
 def parse_rows(headers, records, mapping, categories, existing_keys,
-               day_first=False, positive_is_spending=False):
+               day_first=False, positive_is_spending=False, amount_format="dot"):
     """Parse every data row. Returns {"rows": [...], "errors": [{row, reason}], "duplicates": n}.
     Each row's "duplicate" is None, "existing" or "file" (see mark_duplicates); duplicates are
     shown greyed out and skipped on save."""
     validate_mapping(headers, mapping)
-    di, si, ai = mapping["date"], mapping["description"], mapping["amount"]
+    if amount_format not in AMOUNT_FORMATS:
+        raise CsvImportError("Amount format must be 1,234.56 or 1.234,56")
+    di, si = mapping["date"], mapping["description"]
+    split = is_debit_credit(mapping)
     rows, errors = [], []
     for row_no, cells in records:
         get = lambda i: cells[i] if i < len(cells) else ""
         try:
             d = parse_date(get(di), day_first)
-            amount = parse_amount(get(ai), positive_is_spending)
+            if split:
+                amount = parse_debit_credit(get(mapping["debit"]), get(mapping["credit"]), amount_format)
+            else:
+                amount = parse_amount(get(mapping["amount"]), positive_is_spending, amount_format)
             desc = clean_description(get(si))
             if not desc:
                 raise ValueError("Description is empty")

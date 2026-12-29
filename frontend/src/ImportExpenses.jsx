@@ -6,11 +6,15 @@ import { Upload, AlertTriangle, Check, X } from 'lucide-react';
 import { previewCsv, parseCsv, commitImport, fetchCategories, MAX_IMPORT_BYTES } from './services/importApi';
 import { formatCurrency, pluralize } from './utils/format';
 
-const FIELDS = [
+const BASE_FIELDS = [
   { key: 'date', label: 'Date' },
   { key: 'description', label: 'Description' },
-  { key: 'amount', label: 'Amount' },
 ];
+const AMOUNT_FIELDS = {
+  single: [{ key: 'amount', label: 'Amount' }],
+  debit_credit: [{ key: 'debit', label: 'Debit (spending)' }, { key: 'credit', label: 'Credit (refunds)' }],
+};
+const EMPTY_MAPPING = { date: '', description: '', amount: '', debit: '', credit: '' };
 
 function Alert({ message, onDismiss }) {
   if (!message) return null;
@@ -25,7 +29,9 @@ function Alert({ message, onDismiss }) {
 export default function ImportExpenses() {
   const [file, setFile] = useState(null);
   const [preview, setPreview] = useState(null);       // {headers, rows, total_rows, mapping}
-  const [mapping, setMapping] = useState({ date: '', description: '', amount: '' });
+  const [mapping, setMapping] = useState(EMPTY_MAPPING);
+  const [amountMode, setAmountMode] = useState('single');   // 'single' | 'debit_credit'
+  const [amountFormat, setAmountFormat] = useState('dot');  // 'dot' (1,234.56) | 'comma' (1.234,56)
   const [dayFirst, setDayFirst] = useState(false);
   const [positiveIsSpending, setPositiveIsSpending] = useState(false);
   const [parsed, setParsed] = useState(null);         // {rows, errors, duplicates}
@@ -38,8 +44,11 @@ export default function ImportExpenses() {
 
   const reset = () => {
     setFile(null); setPreview(null); setParsed(null); setResult(null); setError('');
-    setMapping({ date: '', description: '', amount: '' });
+    setMapping(EMPTY_MAPPING); setAmountMode('single'); setAmountFormat('dot');
   };
+
+  // The amount format follows the guess for the chosen amount (or debit) column; the user can override it
+  const guessFormat = (p, col) => (col === '' || col == null ? null : p?.amount_formats?.[col]) || 'dot';
 
   const onFile = async (e) => {
     const f = e.target.files?.[0];
@@ -53,20 +62,36 @@ export default function ImportExpenses() {
       const p = await previewCsv(f);
       setFile(f);
       setPreview(p);
-      setMapping({
+      const split = p.debit_credit;
+      const m = {
         date: p.mapping.date ?? '', description: p.mapping.description ?? '', amount: p.mapping.amount ?? '',
-      });
+        debit: split?.debit ?? '', credit: split?.credit ?? '',
+      };
+      setMapping(m);
+      setAmountMode(split ? 'debit_credit' : 'single');
+      setAmountFormat(guessFormat(p, split ? m.debit : m.amount));
     } catch (err) { setError(err.message); }
     finally { setBusy(false); }
   };
 
-  const setMap = (key, value) => { setMapping(m => ({ ...m, [key]: value === '' ? '' : Number(value) })); setParsed(null); };
-  const mappingReady = FIELDS.every(f => mapping[f.key] !== '') &&
-    new Set(FIELDS.map(f => mapping[f.key])).size === FIELDS.length;
+  const fields = [...BASE_FIELDS, ...AMOUNT_FIELDS[amountMode]];
+  const setMap = (key, value) => {
+    const col = value === '' ? '' : Number(value);
+    setMapping(m => ({ ...m, [key]: col }));
+    if (key === 'amount' || key === 'debit') setAmountFormat(guessFormat(preview, col));
+    setParsed(null);
+  };
+  const changeMode = (mode) => {
+    setAmountMode(mode);
+    setAmountFormat(guessFormat(preview, mode === 'debit_credit' ? mapping.debit : mapping.amount));
+    setParsed(null);
+  };
+  const mappingReady = fields.every(f => mapping[f.key] !== '') &&
+    new Set(fields.map(f => mapping[f.key])).size === fields.length;
 
   const onReview = async () => {
     setBusy(true); setError('');
-    try { setParsed(await parseCsv(file, mapping, { dayFirst, positiveIsSpending })); }
+    try { setParsed(await parseCsv(file, mapping, { dayFirst, positiveIsSpending, amountMode, amountFormat })); }
     catch (err) { setError(err.message); }
     finally { setBusy(false); }
   };
@@ -75,13 +100,19 @@ export default function ImportExpenses() {
     ...p, rows: p.rows.map(r => (r.row === rowNo ? { ...r, category_id: value ? Number(value) : null } : r)),
   }));
 
-  const toSave = parsed ? parsed.rows.filter(r => !r.duplicate) : [];
+  // Flagged duplicates (already in your expenses, or repeated in this file) are skipped unless kept
+  const setKeep = (rowNo, keep) => setParsed(p => ({
+    ...p, rows: p.rows.map(r => (r.row === rowNo ? { ...r, keep } : r)),
+  }));
+  const toSave = parsed ? parsed.rows.filter(r => !r.duplicate || r.keep) : [];
+  const skippedDuplicates = parsed ? parsed.rows.filter(r => r.duplicate && !r.keep).length : 0;
   const missingCategory = toSave.filter(r => !r.category_id).length;
 
   const onSave = async () => {
     setBusy(true); setError('');
     try {
-      const rows = toSave.map(({ row, date, description, amount, category_id }) => ({ row, date, description, amount, category_id }));
+      const rows = toSave.map(({ row, date, description, amount, category_id, duplicate }) =>
+        ({ row, date, description, amount, category_id, keep_duplicate: Boolean(duplicate) }));
       setResult(await commitImport(rows));
       setParsed(null); setPreview(null); setFile(null);
     } catch (err) { setError(err.message); }
@@ -137,8 +168,18 @@ export default function ImportExpenses() {
             </table>
           </div>
 
-          <div className="grid sm:grid-cols-3 gap-4">
-            {FIELDS.map(f => (
+          <div className="flex flex-wrap gap-6 text-sm" role="radiogroup" aria-label="Amount columns">
+            <label className="flex items-center gap-2">
+              <input type="radio" name="amountMode" checked={amountMode === 'single'} onChange={() => changeMode('single')} />
+              One amount column
+            </label>
+            <label className="flex items-center gap-2">
+              <input type="radio" name="amountMode" checked={amountMode === 'debit_credit'} onChange={() => changeMode('debit_credit')} />
+              Separate debit and credit columns
+            </label>
+          </div>
+          <div className={`grid gap-4 ${amountMode === 'single' ? 'sm:grid-cols-3' : 'sm:grid-cols-4'}`}>
+            {fields.map(f => (
               <label key={f.key} className="block text-sm">
                 <span className="font-medium text-gray-700">{f.label} column</span>
                 <select value={mapping[f.key]} onChange={e => setMap(f.key, e.target.value)}
@@ -155,15 +196,27 @@ export default function ImportExpenses() {
               Dates are day-first (DD/MM/YYYY)
             </label>
             <label className="flex items-center gap-2">
+              Amount format
+              <select value={amountFormat} onChange={e => { setAmountFormat(e.target.value); setParsed(null); }}
+                className="px-2 py-1 border border-gray-300 rounded">
+                <option value="dot">1,234.56</option>
+                <option value="comma">1.234,56</option>
+              </select>
+            </label>
+            {amountMode === 'single' && <label className="flex items-center gap-2">
               Spending is shown as
               <select value={positiveIsSpending ? 'pos' : 'neg'} onChange={e => { setPositiveIsSpending(e.target.value === 'pos'); setParsed(null); }}
                 className="px-2 py-1 border border-gray-300 rounded">
                 <option value="neg">negative amounts (most bank exports)</option>
                 <option value="pos">positive amounts (most card exports)</option>
               </select>
-            </label>
+            </label>}
           </div>
-          {!mappingReady && <p className="text-sm text-gray-500">Pick three different columns for date, description and amount.</p>}
+          {!mappingReady && <p className="text-sm text-gray-500">
+            {amountMode === 'single'
+              ? 'Pick three different columns for date, description and amount.'
+              : 'Pick four different columns for date, description, debit and credit.'}
+          </p>}
           <button onClick={onReview} disabled={!mappingReady || busy}
             className="px-4 py-2 bg-indigo-600 text-white rounded-lg disabled:opacity-50">Review rows</button>
         </div>
@@ -174,7 +227,7 @@ export default function ImportExpenses() {
         <div className="bg-white rounded-xl shadow p-6 space-y-4">
           <h2 className="text-lg font-semibold">Review</h2>
           <p className="text-sm text-gray-700">
-            {toSave.length} to import · {pluralize(parsed.duplicates, 'likely duplicate')} will be skipped · {pluralize(parsed.errors.length, 'row')} couldn't be read
+            {toSave.length} to import · {pluralize(skippedDuplicates, 'likely duplicate')} will be skipped · {pluralize(parsed.errors.length, 'row')} couldn't be read
           </p>
 
           {parsed.errors.length > 0 && (
@@ -198,19 +251,27 @@ export default function ImportExpenses() {
                 </thead>
                 <tbody>
                   {parsed.rows.map(r => (
-                    <tr key={r.row} className={`border-t ${r.duplicate ? 'text-gray-400' : ''}`}>
+                    <tr key={r.row} className={`border-t ${r.duplicate && !r.keep ? 'text-gray-400' : ''}`}>
                       <td className="px-3 py-1.5">{r.row}</td>
                       <td className="px-3 py-1.5 whitespace-nowrap">{r.date}</td>
                       <td className="px-3 py-1.5 max-w-sm truncate" title={r.description}>{r.description}</td>
                       <td className="px-3 py-1.5 text-right whitespace-nowrap">{formatCurrency(r.amount)}</td>
                       <td className="px-3 py-1.5">
-                        {r.duplicate ? <span className="text-xs">{r.duplicate === 'file' ? 'Repeated in this file — skipped' : 'Already in your expenses — skipped'}</span> : (
-                          <select value={r.category_id ?? ''} onChange={e => setCategory(r.row, e.target.value)}
-                            className={`px-2 py-1 border rounded ${r.category_id ? 'border-gray-300' : 'border-red-400'}`}>
-                            <option value="">Choose…</option>
-                            {categories.map(c => <option key={c.category_id} value={c.category_id}>{c.name}</option>)}
-                          </select>
-                        )}
+                        <div className="flex items-center gap-3">
+                          {(!r.duplicate || r.keep) && (
+                            <select value={r.category_id ?? ''} onChange={e => setCategory(r.row, e.target.value)}
+                              className={`px-2 py-1 border rounded ${r.category_id ? 'border-gray-300' : 'border-red-400'}`}>
+                              <option value="">Choose…</option>
+                              {categories.map(c => <option key={c.category_id} value={c.category_id}>{c.name}</option>)}
+                            </select>
+                          )}
+                          {r.duplicate && (
+                            <label className="flex items-center gap-1 text-xs whitespace-nowrap">
+                              <input type="checkbox" checked={Boolean(r.keep)} onChange={e => setKeep(r.row, e.target.checked)} />
+                              {r.duplicate === 'file' ? 'Repeated in this file' : 'Already in your expenses'} — {r.keep ? 'keeping' : 'keep anyway?'}
+                            </label>
+                          )}
+                        </div>
                       </td>
                     </tr>
                   ))}

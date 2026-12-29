@@ -471,3 +471,173 @@ def test_import_endpoints_are_rate_limited(api):
     finally:
         mainmenu.limiter.reset()
         mainmenu.limiter.enabled = False
+
+
+# ------------------------------------------------------------ amount formats
+
+@pytest.mark.parametrize("text,fmt,expected", [
+    ("-1,234.56", "dot", "1234.56"),
+    ("-1234.56", "dot", "1234.56"),
+    ("-1 234.56", "dot", "1234.56"),            # space thousands
+    ("-1 234.56", "dot", "1234.56"),       # non-breaking space
+    ("($1,234.56)", "dot", "1234.56"),
+    ("-€12.50", "dot", "12.50"),
+    ("-1.234,56", "comma", "1234.56"),
+    ("-1234,56", "comma", "1234.56"),
+    ("-12,5", "comma", "12.50"),
+    ("-1 234,56 €", "comma", "1234.56"),
+    ("-1 234,56", "comma", "1234.56"),     # narrow no-break space (French exports)
+    ("(1.234,56 €)", "comma", "1234.56"),
+    ("EUR -7,00", "comma", "7.00"),
+    ("-£3", "comma", "3.00"),
+    ("₹-1,500.00", "dot", "1500.00"),
+    ("CHF (12.00)", "dot", "12.00"),
+])
+def test_amount_formats(text, fmt, expected):
+    assert ci.parse_amount(text, amount_format=fmt) == Decimal(expected)
+
+
+@pytest.mark.parametrize("text,fmt", [
+    ("-12,50", "dot"),          # decimal comma read as 1,234.56-style
+    ("-1.234,56", "dot"),
+    ("-1,234.56", "comma"),
+    ("-1.23.4", "comma"),
+])
+def test_amount_in_the_wrong_format_is_unrecognized(text, fmt):
+    with pytest.raises(ValueError, match="Unrecognized amount"):
+        ci.parse_amount(text, amount_format=fmt)
+
+
+@pytest.mark.parametrize("values,expected", [
+    (["-12.50", "-1,234.56", "-3.99"], "dot"),
+    (["-12,50", "-1.234,56", "-3,99"], "comma"),
+    (["(1.234,56 €)", "-7,00"], "comma"),
+    (["-1,500", "-2,250"], "dot"),             # ambiguous: no evidence, default
+    (["-1.234.567", "-5"], "comma"),
+    ([], "dot"),
+])
+def test_guess_amount_format(values, expected):
+    assert ci.guess_amount_format(values) == expected
+
+
+def test_wrong_guess_is_overridden_by_the_user():
+    # Whole-euro amounts with dot thousands: "1.500" looks like 1.5 in the default format
+    raw = b"Datum;Beschreibung;Betrag\n01.12.2025;Miete;-1.500\n02.12.2025;Strom;-2.250\n"
+    headers, records = ci.read_csv(raw)
+    assert ci.preview(headers, records)["amount_formats"][2] == "dot"   # the (wrong) guess
+    mapping = {"date": 0, "description": 1, "amount": 2}
+    wrong = ci.parse_rows(headers, records, mapping, CATS, set(), day_first=True)
+    assert [r["amount"] for r in wrong["rows"]] == [1.5, 2.25]   # plausible but wrong: why the format is always shown
+    right = ci.parse_rows(headers, records, mapping, CATS, set(), day_first=True, amount_format="comma")
+    assert [r["amount"] for r in right["rows"]] == [1500.0, 2250.0] and right["errors"] == []
+
+
+def test_preview_guesses_format_per_column_and_debit_credit_columns():
+    raw = (b"Date,Description,Debit,Credit,Balance\n"
+           b"01/12/2025,Rent,\"1.200,00\",,\"3.000,00\"\n"
+           b"02/12/2025,Refund,,\"25,50\",\"3.025,50\"\n")
+    p = ci.preview(*ci.read_csv(raw))
+    assert p["debit_credit"] == {"debit": 2, "credit": 3}
+    assert p["amount_formats"][2:] == ["comma", "comma", "comma"]
+    assert ci.preview(*ci.read_csv(CSV))["debit_credit"] is None
+
+
+# ------------------------------------------------------------ debit / credit columns
+
+DC_MAP = {"date": 0, "description": 1, "debit": 2, "credit": 3}
+
+
+def _dc(lines, fmt="dot"):
+    raw = ("Date,Description,Debit,Credit\n" + "\n".join(lines) + "\n").encode()
+    return ci.parse_rows(*ci.read_csv(raw), DC_MAP, CATS, set(), amount_format=fmt)
+
+
+def test_debit_is_spending_credit_is_rejected():
+    out = _dc(["12/01/2025,Groceries,45.10,", "12/02/2025,Refund,,20.00",
+               "12/03/2025,Coffee,-4.50,", "12/04/2025,Cinema,($12.00),", "12/05/2025,Pharmacy,7.25,0.00"])
+    assert [(r["row"], r["amount"]) for r in out["rows"]] == [(2, 45.10), (4, 4.50), (5, 12.00), (6, 7.25)]
+    assert out["errors"] == [{"row": 3, "reason": "Amount is in the credit column, which is for deposits "
+                                                  "or refunds, not spending"}]
+
+
+@pytest.mark.parametrize("line,reason", [
+    ("12/01/2025,Odd,10.00,5.00", "Both debit and credit have a value"),
+    ("12/01/2025,Odd,,", "Debit and credit are both empty"),
+    ("12/01/2025,Odd,0.00,0", "Debit and credit are both empty"),
+    ("12/01/2025,Odd,abc,", "Unrecognized amount"),
+    ("12/01/2025,Odd,,abc", "Unrecognized amount"),
+    ("12/01/2025,Odd,12.345,", "2 decimal"),
+    ("12/01/2025,Odd,\"10,000,000,000\",", "at most 1,000,000.00"),
+])
+def test_debit_credit_edge_cases(line, reason):
+    out = _dc([line])
+    assert out["rows"] == [] and reason in out["errors"][0]["reason"]
+
+
+def test_debit_credit_with_decimal_comma():
+    out = _dc(['12/01/2025,Miete,"1.200,50",', '12/02/2025,Erstattung,,"9,99"'], fmt="comma")
+    assert [r["amount"] for r in out["rows"]] == [1200.50] and "credit column" in out["errors"][0]["reason"]
+
+
+@pytest.mark.parametrize("mapping,msg", [
+    ({"date": 0, "description": 1, "debit": 2, "credit": None}, "debit and credit"),
+    ({"date": 0, "description": 1, "debit": 2, "credit": 2}, "four different columns"),
+    ({"date": 0, "description": 1, "debit": 2, "credit": 9}, "doesn't exist"),
+])
+def test_invalid_debit_credit_mapping(mapping, msg):
+    headers, records = ci.read_csv(b"a,b,c,d\n1,2,3,4\n")
+    with pytest.raises(ci.CsvImportError, match=msg):
+        ci.parse_rows(headers, records, mapping, CATS, set())
+
+
+# ------------------------------------------------------------ in-file duplicates, normalized
+
+def test_in_file_duplicates_use_normalized_description():
+    raw = (b"Date,Description,Amount\n"
+           b"12/01/2025,Starbucks #12,-4.50\n"
+           b"12/01/2025,STARBUCKS 12,$-4.50\n"        # same after case / punctuation
+           b"12/01/2025,starbucks  #12.,(4.50)\n"     # same again
+           b"12/01/2025,Starbucks #13,-4.50\n")       # different store
+    out = ci.parse_rows(*ci.read_csv(raw), {"date": 0, "description": 1, "amount": 2}, CATS, set())
+    assert [r["duplicate"] for r in out["rows"]] == [None, "file", "file", None]
+    assert out["duplicates"] == 2
+
+
+# ------------------------------------------------------------ endpoints
+
+def test_parse_endpoint_debit_credit_and_comma_format(api):
+    client, who, users = api
+    who["user_id"] = users["alice"][0]
+    raw = (b"Datum;Text;Soll;Haben\n"
+           b"01.11.2025;Supermarkt;\"1.234,56\";\n"
+           b"02.11.2025;Gutschrift;;\"10,00\"\n"
+           b"03.11.2025;Beides;\"5,00\";\"5,00\"\n")
+    q = "date_col=0&description_col=1&debit_col=2&credit_col=3&amount_mode=debit_credit&amount_format=comma&day_first=true"
+    body = client.post(f"/expenses/import/parse?{q}", content=raw).json()
+    assert [(r["date"], r["amount"]) for r in body["rows"]] == [("2025-11-01", 1234.56)]
+    assert [e["row"] for e in body["errors"]] == [3, 4]
+    # The debit/credit mode needs both columns; the amount format must be one of the two
+    assert client.post("/expenses/import/parse?date_col=0&description_col=1&debit_col=2&amount_mode=debit_credit",
+                       content=raw).status_code == 400
+    assert client.post(f"/expenses/import/parse?{MAP}&amount_format=space", content=CSV).status_code == 422
+
+
+def test_user_can_keep_flagged_duplicates(api):
+    client, who, users = api
+    alice, ac = users["alice"]
+    who["user_id"] = alice
+    raw = (b"Date,Description,Amount\n"
+           b"07/01/2025,Parking,-3.00\n07/01/2025,PARKING.,-3.00\n07/01/2025,Parking,-3.00\n")
+    body = client.post(f"/expenses/import/parse?{MAP}", content=raw).json()
+    assert [r["duplicate"] for r in body["rows"]] == [None, "file", "file"] and body["duplicates"] == 2
+    rows = [{"row": r["row"], "date": r["date"], "description": r["description"], "amount": r["amount"],
+             "category_id": ac["Food"], "keep_duplicate": r["row"] == 3} for r in body["rows"]]
+    r = client.post("/expenses/import/commit", json={"rows": rows})
+    assert r.json() == {"imported": 2, "skipped_duplicates": 1, "skipped_rows": [4]}
+    # Re-importing flags all three against the now-existing expenses; keeping one saves just that one
+    body = client.post(f"/expenses/import/parse?{MAP}", content=raw).json()
+    assert [r["duplicate"] for r in body["rows"]] == ["existing"] * 3
+    keep = [{"row": 2, "date": "2025-07-01", "description": "Parking", "amount": 3.0,
+             "category_id": ac["Food"], "keep_duplicate": True}]
+    assert client.post("/expenses/import/commit", json={"rows": keep}).json()["imported"] == 1
+    assert sum(1 for e in _expenses(alice) if e.description.lower().startswith("parking")) == 3
