@@ -1,0 +1,811 @@
+{
+ "label": "after",
+ "database": "127.0.0.1:55432/spendsense_load",
+ "server": "1 uvicorn worker, Haiku mocked",
+ "max_in_flight": 32,
+ "sources": {
+  "load, stress": "final run with MAX_IN_FLIGHT=32 (default)",
+  "outage, race": "previous run, identical code except MAX_IN_FLIGHT=64 (neither drill depends on it); the final run's outage phase was cut short when Docker stopped"
+ },
+ "load": {
+  "10": {
+   "overall": {
+    "requests": 499,
+    "failures": 0,
+    "rps": 8.4,
+    "p50_ms": 13.0,
+    "p95_ms": 200.0,
+    "p99_ms": 970.0,
+    "error_rate_pct": 0.0
+   },
+   "endpoints": {
+    "GET /bills/upcoming": {
+     "requests": 15,
+     "failures": 0,
+     "rps": 0.3,
+     "p50_ms": 11.0,
+     "p95_ms": 15.0,
+     "p99_ms": 15.0,
+     "error_rate_pct": 0.0
+    },
+    "GET /budgets/alerts": {
+     "requests": 85,
+     "failures": 0,
+     "rps": 1.4,
+     "p50_ms": 18.0,
+     "p95_ms": 25.0,
+     "p99_ms": 34.0,
+     "error_rate_pct": 0.0
+    },
+    "GET /budgets/status": {
+     "requests": 32,
+     "failures": 0,
+     "rps": 0.5,
+     "p50_ms": 23.0,
+     "p95_ms": 27.0,
+     "p99_ms": 29.0,
+     "error_rate_pct": 0.0
+    },
+    "GET /categories": {
+     "requests": 10,
+     "failures": 0,
+     "rps": 0.2,
+     "p50_ms": 5.0,
+     "p95_ms": 8.0,
+     "p99_ms": 8.0,
+     "error_rate_pct": 0.0
+    },
+    "GET /expenses": {
+     "requests": 51,
+     "failures": 0,
+     "rps": 0.9,
+     "p50_ms": 13.0,
+     "p95_ms": 16.0,
+     "p99_ms": 20.0,
+     "error_rate_pct": 0.0
+    },
+    "GET /expenses/summary": {
+     "requests": 85,
+     "failures": 0,
+     "rps": 1.4,
+     "p50_ms": 13.0,
+     "p95_ms": 15.0,
+     "p99_ms": 19.0,
+     "error_rate_pct": 0.0
+    },
+    "GET /expenses/trend": {
+     "requests": 85,
+     "failures": 0,
+     "rps": 1.4,
+     "p50_ms": 14.0,
+     "p95_ms": 17.0,
+     "p99_ms": 17.0,
+     "error_rate_pct": 0.0
+    },
+    "GET /goals/summary": {
+     "requests": 85,
+     "failures": 0,
+     "rps": 1.4,
+     "p50_ms": 8.0,
+     "p95_ms": 10.0,
+     "p99_ms": 12.0,
+     "error_rate_pct": 0.0
+    },
+    "POST /ai/query": {
+     "requests": 15,
+     "failures": 0,
+     "rps": 0.3,
+     "p50_ms": 900.0,
+     "p95_ms": 1200.0,
+     "p99_ms": 1200.0,
+     "error_rate_pct": 0.0
+    },
+    "POST /expenses": {
+     "requests": 26,
+     "failures": 0,
+     "rps": 0.4,
+     "p50_ms": 14.0,
+     "p95_ms": 18.0,
+     "p99_ms": 21.0,
+     "error_rate_pct": 0.0
+    },
+    "POST /users/guest": {
+     "requests": 2,
+     "failures": 0,
+     "rps": 0.0,
+     "p50_ms": 235.0,
+     "p95_ms": 235.0,
+     "p99_ms": 235.0,
+     "error_rate_pct": 0.0
+    },
+    "POST /users/login": {
+     "requests": 8,
+     "failures": 0,
+     "rps": 0.1,
+     "p50_ms": 200.0,
+     "p95_ms": 209.0,
+     "p99_ms": 209.0,
+     "error_rate_pct": 0.0
+    }
+   }
+  },
+  "50": {
+   "overall": {
+    "requests": 2459,
+    "failures": 0,
+    "rps": 40.7,
+    "p50_ms": 12.0,
+    "p95_ms": 260.0,
+    "p99_ms": 1100.0,
+    "error_rate_pct": 0.0
+   },
+   "endpoints": {
+    "GET /bills/upcoming": {
+     "requests": 74,
+     "failures": 0,
+     "rps": 1.2,
+     "p50_ms": 10.0,
+     "p95_ms": 14.0,
+     "p99_ms": 18.0,
+     "error_rate_pct": 0.0
+    },
+    "GET /budgets/alerts": {
+     "requests": 403,
+     "failures": 0,
+     "rps": 6.7,
+     "p50_ms": 16.0,
+     "p95_ms": 22.0,
+     "p99_ms": 27.0,
+     "error_rate_pct": 0.0
+    },
+    "GET /budgets/status": {
+     "requests": 165,
+     "failures": 0,
+     "rps": 2.7,
+     "p50_ms": 20.0,
+     "p95_ms": 27.0,
+     "p99_ms": 28.0,
+     "error_rate_pct": 0.0
+    },
+    "GET /categories": {
+     "requests": 50,
+     "failures": 0,
+     "rps": 0.8,
+     "p50_ms": 16.0,
+     "p95_ms": 29.0,
+     "p99_ms": 30.0,
+     "error_rate_pct": 0.0
+    },
+    "GET /expenses": {
+     "requests": 250,
+     "failures": 0,
+     "rps": 4.1,
+     "p50_ms": 13.0,
+     "p95_ms": 16.0,
+     "p99_ms": 19.0,
+     "error_rate_pct": 0.0
+    },
+    "GET /expenses/summary": {
+     "requests": 403,
+     "failures": 0,
+     "rps": 6.7,
+     "p50_ms": 11.0,
+     "p95_ms": 15.0,
+     "p99_ms": 17.0,
+     "error_rate_pct": 0.0
+    },
+    "GET /expenses/trend": {
+     "requests": 403,
+     "failures": 0,
+     "rps": 6.7,
+     "p50_ms": 12.0,
+     "p95_ms": 16.0,
+     "p99_ms": 19.0,
+     "error_rate_pct": 0.0
+    },
+    "GET /goals/summary": {
+     "requests": 403,
+     "failures": 0,
+     "rps": 6.7,
+     "p50_ms": 7.0,
+     "p95_ms": 10.0,
+     "p99_ms": 13.0,
+     "error_rate_pct": 0.0
+    },
+    "POST /ai/query": {
+     "requests": 77,
+     "failures": 0,
+     "rps": 1.3,
+     "p50_ms": 900.0,
+     "p95_ms": 1200.0,
+     "p99_ms": 1200.0,
+     "error_rate_pct": 0.0
+    },
+    "POST /expenses": {
+     "requests": 181,
+     "failures": 0,
+     "rps": 3.0,
+     "p50_ms": 12.0,
+     "p95_ms": 15.0,
+     "p99_ms": 24.0,
+     "error_rate_pct": 0.0
+    },
+    "POST /users/guest": {
+     "requests": 10,
+     "failures": 0,
+     "rps": 0.2,
+     "p50_ms": 290.0,
+     "p95_ms": 320.0,
+     "p99_ms": 320.0,
+     "error_rate_pct": 0.0
+    },
+    "POST /users/login": {
+     "requests": 40,
+     "failures": 0,
+     "rps": 0.7,
+     "p50_ms": 270.0,
+     "p95_ms": 290.0,
+     "p99_ms": 290.0,
+     "error_rate_pct": 0.0
+    }
+   }
+  },
+  "100": {
+   "overall": {
+    "requests": 4902,
+    "failures": 0,
+    "rps": 81.0,
+    "p50_ms": 10.0,
+    "p95_ms": 440.0,
+    "p99_ms": 990.0,
+    "error_rate_pct": 0.0
+   },
+   "endpoints": {
+    "GET /bills/upcoming": {
+     "requests": 170,
+     "failures": 0,
+     "rps": 2.8,
+     "p50_ms": 8.0,
+     "p95_ms": 16.0,
+     "p99_ms": 37.0,
+     "error_rate_pct": 0.0
+    },
+    "GET /budgets/alerts": {
+     "requests": 803,
+     "failures": 0,
+     "rps": 13.3,
+     "p50_ms": 14.0,
+     "p95_ms": 23.0,
+     "p99_ms": 36.0,
+     "error_rate_pct": 0.0
+    },
+    "GET /budgets/status": {
+     "requests": 340,
+     "failures": 0,
+     "rps": 5.6,
+     "p50_ms": 16.0,
+     "p95_ms": 28.0,
+     "p99_ms": 59.0,
+     "error_rate_pct": 0.0
+    },
+    "GET /categories": {
+     "requests": 100,
+     "failures": 0,
+     "rps": 1.7,
+     "p50_ms": 29.0,
+     "p95_ms": 60.0,
+     "p99_ms": 73.0,
+     "error_rate_pct": 0.0
+    },
+    "GET /expenses": {
+     "requests": 476,
+     "failures": 0,
+     "rps": 7.9,
+     "p50_ms": 10.0,
+     "p95_ms": 19.0,
+     "p99_ms": 40.0,
+     "error_rate_pct": 0.0
+    },
+    "GET /expenses/summary": {
+     "requests": 803,
+     "failures": 0,
+     "rps": 13.3,
+     "p50_ms": 9.0,
+     "p95_ms": 18.0,
+     "p99_ms": 36.0,
+     "error_rate_pct": 0.0
+    },
+    "GET /expenses/trend": {
+     "requests": 803,
+     "failures": 0,
+     "rps": 13.3,
+     "p50_ms": 11.0,
+     "p95_ms": 19.0,
+     "p99_ms": 37.0,
+     "error_rate_pct": 0.0
+    },
+    "GET /goals/summary": {
+     "requests": 803,
+     "failures": 0,
+     "rps": 13.3,
+     "p50_ms": 6.0,
+     "p95_ms": 11.0,
+     "p99_ms": 18.0,
+     "error_rate_pct": 0.0
+    },
+    "POST /ai/query": {
+     "requests": 149,
+     "failures": 0,
+     "rps": 2.5,
+     "p50_ms": 820.0,
+     "p95_ms": 1200.0,
+     "p99_ms": 1200.0,
+     "error_rate_pct": 0.0
+    },
+    "POST /expenses": {
+     "requests": 355,
+     "failures": 0,
+     "rps": 5.9,
+     "p50_ms": 10.0,
+     "p95_ms": 24.0,
+     "p99_ms": 46.0,
+     "error_rate_pct": 0.0
+    },
+    "POST /users/guest": {
+     "requests": 20,
+     "failures": 0,
+     "rps": 0.3,
+     "p50_ms": 540.0,
+     "p95_ms": 590.0,
+     "p99_ms": 590.0,
+     "error_rate_pct": 0.0
+    },
+    "POST /users/login": {
+     "requests": 80,
+     "failures": 0,
+     "rps": 1.3,
+     "p50_ms": 520.0,
+     "p95_ms": 580.0,
+     "p99_ms": 590.0,
+     "error_rate_pct": 0.0
+    }
+   }
+  }
+ },
+ "stress": {
+  "max_users_reached": 1000,
+  "peak_rps": 783.6,
+  "peak_goodput_rps": 411.8,
+  "goodput_rps_at_500_plus_users": 381.3,
+  "breaking_point": {
+   "errors_over_1pct": {
+    "t": 1798526605,
+    "users": 290,
+    "rps": 214.2,
+    "fps": 3.7,
+    "p95_ms": 140.0,
+    "p50_ms": 9.0
+   },
+   "p95_over_5s": null
+  },
+  "client_errors": [
+   {
+    "request": "GET GET /goals/summary",
+    "error": "LocustBadStatusCode(code=503)",
+    "count": 8766
+   },
+   {
+    "request": "GET GET /budgets/alerts",
+    "error": "LocustBadStatusCode(code=503)",
+    "count": 8723
+   },
+   {
+    "request": "GET GET /expenses/trend",
+    "error": "LocustBadStatusCode(code=503)",
+    "count": 8319
+   },
+   {
+    "request": "GET GET /expenses/summary",
+    "error": "LocustBadStatusCode(code=503)",
+    "count": 7005
+   },
+   {
+    "request": "GET GET /expenses",
+    "error": "LocustBadStatusCode(code=503)",
+    "count": 4220
+   },
+   {
+    "request": "GET GET /budgets/status",
+    "error": "LocustBadStatusCode(code=503)",
+    "count": 2795
+   },
+   {
+    "request": "POST POST /expenses",
+    "error": "LocustBadStatusCode(code=503)",
+    "count": 2005
+   },
+   {
+    "request": "GET GET /bills/upcoming",
+    "error": "LocustBadStatusCode(code=503)",
+    "count": 1417
+   },
+   {
+    "request": "POST POST /ai/query",
+    "error": "LocustBadStatusCode(code=503)",
+    "count": 1365
+   },
+   {
+    "request": "POST POST /users/login",
+    "error": "LocustBadStatusCode(code=503)",
+    "count": 818
+   }
+  ],
+  "server_first_errors": [],
+  "server_alive_after": true,
+  "recovery": {
+   "recovered": true,
+   "recovered_after_s": 0.0,
+   "note": "from the run's console output"
+  },
+  "integrity": {
+   "ok": true,
+   "note": "printed by the run; the row counts were lost when Docker stopped during the next phase"
+  },
+  "history_sampled": [
+   {
+    "t": 1798526500,
+    "users": 0,
+    "rps": 0.0,
+    "fps": 0.0,
+    "p95_ms": null,
+    "p50_ms": null
+   },
+   {
+    "t": 1798526510,
+    "users": 50,
+    "rps": 44.75,
+    "fps": 0.0,
+    "p95_ms": 270.0,
+    "p50_ms": 12.0
+   },
+   {
+    "t": 1798526520,
+    "users": 50,
+    "rps": 43.5,
+    "fps": 0.0,
+    "p95_ms": 25.0,
+    "p50_ms": 12.0
+   },
+   {
+    "t": 1798526530,
+    "users": 100,
+    "rps": 74.1,
+    "fps": 0.0,
+    "p95_ms": 310.0,
+    "p50_ms": 12.0
+   },
+   {
+    "t": 1798526541,
+    "users": 100,
+    "rps": 78.0,
+    "fps": 0.0,
+    "p95_ms": 24.0,
+    "p50_ms": 10.0
+   },
+   {
+    "t": 1798526551,
+    "users": 150,
+    "rps": 116.7,
+    "fps": 0.0,
+    "p95_ms": 300.0,
+    "p50_ms": 9.0
+   },
+   {
+    "t": 1798526561,
+    "users": 150,
+    "rps": 119.8,
+    "fps": 0.0,
+    "p95_ms": 20.0,
+    "p50_ms": 8.0
+   },
+   {
+    "t": 1798526571,
+    "users": 200,
+    "rps": 162.6,
+    "fps": 0.0,
+    "p95_ms": 320.0,
+    "p50_ms": 9.0
+   },
+   {
+    "t": 1798526581,
+    "users": 200,
+    "rps": 160.1,
+    "fps": 0.0,
+    "p95_ms": 21.0,
+    "p50_ms": 8.0
+   },
+   {
+    "t": 1798526591,
+    "users": 250,
+    "rps": 209.1,
+    "fps": 0.2,
+    "p95_ms": 84.0,
+    "p50_ms": 10.0
+   },
+   {
+    "t": 1798526601,
+    "users": 250,
+    "rps": 204.7,
+    "fps": 0.0,
+    "p95_ms": 19.0,
+    "p50_ms": 7.0
+   },
+   {
+    "t": 1798526611,
+    "users": 300,
+    "rps": 244.0,
+    "fps": 8.8,
+    "p95_ms": 130.0,
+    "p50_ms": 10.0
+   },
+   {
+    "t": 1798526621,
+    "users": 300,
+    "rps": 236.0,
+    "fps": 0.0,
+    "p95_ms": 34.0,
+    "p50_ms": 8.0
+   },
+   {
+    "t": 1798526631,
+    "users": 350,
+    "rps": 274.1,
+    "fps": 8.0,
+    "p95_ms": 93.0,
+    "p50_ms": 10.0
+   },
+   {
+    "t": 1798526641,
+    "users": 350,
+    "rps": 262.9,
+    "fps": 0.0,
+    "p95_ms": 28.0,
+    "p50_ms": 8.0
+   },
+   {
+    "t": 1798526651,
+    "users": 400,
+    "rps": 311.8,
+    "fps": 16.0,
+    "p95_ms": 87.0,
+    "p50_ms": 12.0
+   },
+   {
+    "t": 1798526661,
+    "users": 400,
+    "rps": 321.4,
+    "fps": 0.0,
+    "p95_ms": 32.0,
+    "p50_ms": 10.0
+   },
+   {
+    "t": 1798526671,
+    "users": 450,
+    "rps": 358.4,
+    "fps": 30.9,
+    "p95_ms": 110.0,
+    "p50_ms": 14.0
+   },
+   {
+    "t": 1798526681,
+    "users": 450,
+    "rps": 369.5,
+    "fps": 2.1,
+    "p95_ms": 48.0,
+    "p50_ms": 14.0
+   },
+   {
+    "t": 1798526691,
+    "users": 500,
+    "rps": 392.2,
+    "fps": 39.4,
+    "p95_ms": 84.0,
+    "p50_ms": 20.0
+   },
+   {
+    "t": 1798526701,
+    "users": 500,
+    "rps": 392.1,
+    "fps": 14.4,
+    "p95_ms": 51.0,
+    "p50_ms": 17.0
+   },
+   {
+    "t": 1798526711,
+    "users": 550,
+    "rps": 430.6,
+    "fps": 65.2,
+    "p95_ms": 120.0,
+    "p50_ms": 24.0
+   },
+   {
+    "t": 1798526721,
+    "users": 550,
+    "rps": 431.6,
+    "fps": 25.9,
+    "p95_ms": 61.0,
+    "p50_ms": 23.0
+   },
+   {
+    "t": 1798526731,
+    "users": 600,
+    "rps": 468.9,
+    "fps": 133.0,
+    "p95_ms": 150.0,
+    "p50_ms": 34.0
+   },
+   {
+    "t": 1798526741,
+    "users": 600,
+    "rps": 464.2,
+    "fps": 66.1,
+    "p95_ms": 75.0,
+    "p50_ms": 29.0
+   },
+   {
+    "t": 1798526751,
+    "users": 650,
+    "rps": 498.1,
+    "fps": 133.3,
+    "p95_ms": 100.0,
+    "p50_ms": 33.0
+   },
+   {
+    "t": 1798526761,
+    "users": 650,
+    "rps": 516.1,
+    "fps": 104.7,
+    "p95_ms": 75.0,
+    "p50_ms": 30.0
+   },
+   {
+    "t": 1798526771,
+    "users": 700,
+    "rps": 544.1,
+    "fps": 184.7,
+    "p95_ms": 100.0,
+    "p50_ms": 27.0
+   },
+   {
+    "t": 1798526781,
+    "users": 700,
+    "rps": 541.4,
+    "fps": 134.0,
+    "p95_ms": 71.0,
+    "p50_ms": 29.0
+   },
+   {
+    "t": 1798526791,
+    "users": 750,
+    "rps": 599.4,
+    "fps": 222.5,
+    "p95_ms": 89.0,
+    "p50_ms": 27.0
+   },
+   {
+    "t": 1798526801,
+    "users": 750,
+    "rps": 583.9,
+    "fps": 180.9,
+    "p95_ms": 75.0,
+    "p50_ms": 30.0
+   },
+   {
+    "t": 1798526811,
+    "users": 800,
+    "rps": 591.1,
+    "fps": 211.4,
+    "p95_ms": 89.0,
+    "p50_ms": 27.0
+   },
+   {
+    "t": 1798526821,
+    "users": 800,
+    "rps": 624.1,
+    "fps": 218.8,
+    "p95_ms": 79.0,
+    "p50_ms": 31.0
+   },
+   {
+    "t": 1798526831,
+    "users": 850,
+    "rps": 648.6,
+    "fps": 287.5,
+    "p95_ms": 110.0,
+    "p50_ms": 26.0
+   },
+   {
+    "t": 1798526841,
+    "users": 860,
+    "rps": 654.3,
+    "fps": 247.1,
+    "p95_ms": 72.0,
+    "p50_ms": 27.0
+   },
+   {
+    "t": 1798526851,
+    "users": 900,
+    "rps": 698.2,
+    "fps": 328.6,
+    "p95_ms": 81.0,
+    "p50_ms": 20.0
+   },
+   {
+    "t": 1798526861,
+    "users": 910,
+    "rps": 697.8,
+    "fps": 292.2,
+    "p95_ms": 68.0,
+    "p50_ms": 25.0
+   },
+   {
+    "t": 1798526872,
+    "users": 950,
+    "rps": 764.6,
+    "fps": 390.9,
+    "p95_ms": 89.0,
+    "p50_ms": 11.0
+   },
+   {
+    "t": 1798526882,
+    "users": 960,
+    "rps": 742.9,
+    "fps": 351.0,
+    "p95_ms": 79.0,
+    "p50_ms": 23.0
+   },
+   {
+    "t": 1798526892,
+    "users": 1000,
+    "rps": 766.4,
+    "fps": 414.1,
+    "p95_ms": 86.0,
+    "p50_ms": 8.0
+   }
+  ]
+ },
+ "outage": {
+  "refused_connections_8s": {
+   "by_status": {
+    "200": {
+     "count": 24,
+     "max_seconds": 0.03,
+     "example": "[{\"expense_id\":65,\"user_id\":1,\"category_id\":3,\"amount\":5.28,\"description\":\"Bus pass\",\"expense_date\":\"2026-12-26T12:00:00\",\"created_at\":\"2026-12-29T06:19:27.3298"
+    },
+    "503": {
+     "count": 15,
+     "max_seconds": 0.04,
+     "example": "{\"detail\":\"Service temporarily unavailable, please try again.\",\"request_id\":\"b17a0932\"}"
+    }
+   },
+   "recovered": true
+  },
+  "frozen_database_8s": {
+   "by_status": {
+    "200": {
+     "count": 33,
+     "max_seconds": 7.93,
+     "example": "[{\"expense_id\":65,\"user_id\":1,\"category_id\":3,\"amount\":5.28,\"description\":\"Bus pass\",\"expense_date\":\"2026-12-26T12:00:00\",\"created_at\":\"2026-12-29T06:19:27.3298"
+    }
+   },
+   "recovered": true
+  }
+ },
+ "race": {
+  "rounds": 50,
+  "outcomes": {
+   "200,409": 50
+  },
+  "rounds_with_wrong_expense_count": []
+ }
+}

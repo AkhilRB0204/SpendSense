@@ -1,4 +1,5 @@
 from sqlalchemy.orm import Session
+from sqlalchemy.orm.attributes import flag_modified
 from sqlalchemy import func
 from datetime import datetime, timedelta
 from database import models
@@ -61,6 +62,10 @@ def get_user_by_id(db: Session, user_id: int):
 def verify_user_credentials(db: Session, email: str, password: str):
     # Verify user credentials; return user if valid, else None
     user = get_user_by_email(db, email)
+    # Give the connection back before the deliberately slow bcrypt check (~0.2 s of CPU): under a
+    # burst of logins, connections held during hashing exhausted the pool. close() detaches the
+    # user with its loaded columns intact; the session reconnects if it's used again.
+    db.close()
     # Demo guests have no usable password; they only ever sign in through POST /users/guest
     if user and not user.is_guest and verify_password(password, user.password):
         return user
@@ -154,6 +159,13 @@ def update_expense(db: Session, expense_id: int, amount: float = None, descripti
         expense.category_id = category_id
     if expense_date is not None:
         expense.expense_date = expense_date
+    # Write every field this edit sent, even ones equal to what this session read. Otherwise
+    # SQLAlchemy writes only the changed columns, and two simultaneous edits can leave a mix of
+    # both (one edit's category with the other's amount). This way the last edit wins as a whole.
+    for field, value in (("amount", amount), ("description", description),
+                         ("category_id", category_id), ("expense_date", expense_date)):
+        if value is not None:
+            flag_modified(expense, field)
     db.commit()
     db.refresh(expense)
     return expense

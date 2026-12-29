@@ -133,11 +133,16 @@ npm run dev
 pip install -r requirements-dev.txt
 python -m pytest -q            # unit and API tests
 python tests/stress_test.py    # end-to-end scenario script
+python -m loadtest.run         # load, stress and outage tests: local Postgres in Docker only, AI mocked
 ```
+
+How the app behaves under load, past its limits and when the database or AI provider fails, with
+before-and-after numbers: [`backend/evaluation/performance.md`](backend/evaluation/performance.md).
 
 ## Test results
 
-From a run on 2026-12-28:
+From a run on 2026-12-29:
 
-- `python -m pytest -q`: **202 passed, 1 skipped** (203 tests collected across 7 test files). The skipped test checks a NaN amount, which only Postgres can store.
+- `python -m pytest -q`: **534 passed, 1 skipped**, including 93 negative tests in `tests/test_negative.py`. The skipped test checks a NaN amount, which only Postgres can store.
 - `python tests/stress_test.py`: **489 checks passed, 0 failed**.
+- Load test (1 worker, local Postgres, AI mocked): 0% errors at 10, 50 and 100 concurrent users; under overload the app answers a quick 503 "busy" while still serving ~380 successful requests/s, and it's responsive again as soon as load drops. Details and limits in [`performance.md`](backend/evaluation/performance.md).

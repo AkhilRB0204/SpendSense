@@ -514,7 +514,7 @@ function NewCategoryInput({ onCreated }) {
   return (
     <div className="w-full space-y-1">
       <div className="flex gap-2">
-        <input autoFocus type="text" value={name} placeholder="New category name"
+        <input autoFocus type="text" value={name} placeholder="New category name" maxLength={50}
           onChange={e => { setName(e.target.value); setError(''); }}
           // Enter adds the category; it mustn't submit the expense/budget form around it
           onKeyDown={e => { if (e.key === 'Enter') { e.preventDefault(); save(); } if (e.key === 'Escape') close(); }}
@@ -1121,7 +1121,7 @@ function Expenses({ user, view = null, role = 'owner' }) {
               </div>
               <div>
                 <label className="block text-sm font-medium text-gray-700 mb-1">Description</label>
-                <input type="text" value={formData.description}
+                <input type="text" value={formData.description} maxLength={255}
                   onChange={e => setField('description', e.target.value)}
                   className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-indigo-500" required />
                 <PrivacyNotice />

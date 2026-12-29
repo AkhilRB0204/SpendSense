@@ -82,8 +82,12 @@ class UserResponse(BaseModel):
 
 
 # Category Schemas
+MAX_CATEGORY_NAME = 50
+MAX_EXPENSE_DESCRIPTION = 255   # the same limit CSV import stores
+
+
 class CategoryCreate(BaseModel):
-    name: str
+    name: str = Field(max_length=MAX_CATEGORY_NAME)
 
     @field_validator("name")
     @classmethod
@@ -92,6 +96,11 @@ class CategoryCreate(BaseModel):
         if not v:
             raise ValueError("Category name cannot be empty")
         return v
+
+class CategoryUpdate(CategoryCreate):
+    """A rename. A name over the limit is accepted only if it's the name already stored."""
+    name: str
+
 
 class CategoryResponse(BaseModel):
     category_id: int
@@ -108,7 +117,7 @@ class CategoryExpenseSummary(BaseModel):
 class ExpenseCreate(BaseModel):
     category_id: int
     amount: ExpenseAmountIn
-    description: str
+    description: str = Field(max_length=MAX_EXPENSE_DESCRIPTION)
     created_at: Optional[datetime] = Field(default=None, validate_default=True)
 
     @field_validator("created_at", mode="before")
@@ -120,6 +129,13 @@ class ExpenseCreate(BaseModel):
             return v
         return parse_user_date(v)
 
+
+
+class ExpenseUpdate(ExpenseCreate):
+    """Like ExpenseCreate, but a description longer than the limit is accepted when it is the one
+    already stored (limits apply to new input only; stored data is never truncated). The endpoint
+    enforces the limit on any changed description."""
+    description: str
 
 
 # CSV import: rows the user reviewed in the browser. Never trusted: re-validated,

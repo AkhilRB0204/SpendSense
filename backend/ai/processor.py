@@ -3,6 +3,9 @@ from decimal import Decimal
 from typing import Any, Dict, Optional, List
 from sqlalchemy.orm import Session
 from sqlalchemy import func, case, and_, or_
+from sqlalchemy.exc import SQLAlchemyError
+import logging
+import uuid
 from datetime import datetime, timedelta
 from statistics import mean, stdev
 from collections import defaultdict
@@ -21,6 +24,8 @@ import bills as bills_mod
 import goals as goals_mod
 import budget_alerts
 from budget_alerts import pluralize
+
+logger = logging.getLogger(__name__)
 
 
 # Main entry point to process AI queries
@@ -91,9 +96,16 @@ def process_ai_query(parsed_intent: ParsedIntent, db: Session, user_id: int) -> 
                 response="I couldn’t fully understand that request yet.",
                 execution_status="failed"
                 )
-    except Exception as e:
+    except SQLAlchemyError:
+        raise   # database trouble: the endpoint's handler answers 503
+    except Exception:
+        # Never show internal error text (it can include hosts, SQL or credentials): the user gets a
+        # short reference id, and the full traceback is logged under the same id.
+        ref = uuid.uuid4().hex[:8]
+        logger.exception("[ref %s] assistant failed for intent %s", ref, parsed_intent.intent)
         return AIResponse(
-            response=f"An error occurred while processing your request: {str(e)}",
+            response=f"Sorry, something went wrong answering that. Please try again (reference {ref}).",
+            data={"request_id": ref},
             execution_status="failed"
         )
 

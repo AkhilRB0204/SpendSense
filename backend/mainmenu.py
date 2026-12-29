@@ -19,6 +19,7 @@ import bills
 import goals
 import households
 import log_safety
+import load_shedding
 from scope import owns
 import guest
 import auth  # Import the module, not individual functions yet
@@ -32,6 +33,11 @@ import budget_alerts
 from ai.llm import llm_enabled, build_financial_context, generate_llm_reply, GOALS_FACTS_PROMPT
 from ai.schemas import AIRequest, AIResponse, ParsedIntent, TimeRange, IntentType, QueryType
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import JSONResponse
+from sqlalchemy import exc as sqlalchemy_exc
+import logging
+import uuid
+from database import db_errors
 
 # Define the FastAPI app
 app = FastAPI(title="SpendSense AI")
@@ -49,6 +55,44 @@ origins = [
 ]
 
 log_safety.install()  # never log invite codes (see log_safety.py)
+
+# Database trouble: connection failures and timeouts (only those) become a quick 503; the pool
+# being exhausted is a 503 "busy". Anything else is a plain 500. Users get a short reference id;
+# hosts, SQL and stack traces only ever go to the server log.
+_db_logger = logging.getLogger("spendsense.db")
+DB_UNAVAILABLE = "Service temporarily unavailable, please try again."
+SERVER_BUSY = load_shedding.SERVER_BUSY
+INTERNAL_ERROR = "Something went wrong on our side, please try again."
+
+
+def _ref() -> str:
+    return uuid.uuid4().hex[:8]
+
+
+@app.exception_handler(sqlalchemy_exc.TimeoutError)
+async def _pool_exhausted(request: Request, exc: sqlalchemy_exc.TimeoutError):
+    ref = _ref()
+    _db_logger.warning("[ref %s] no free database connection for %s %s: %s", ref, request.method, request.url.path, exc)
+    return JSONResponse(status_code=503, content={"detail": SERVER_BUSY, "request_id": ref},
+                        headers={"Retry-After": "5"})
+
+
+@app.exception_handler(sqlalchemy_exc.DBAPIError)
+@app.exception_handler(sqlalchemy_exc.DisconnectionError)
+async def _database_error(request: Request, exc: Exception):
+    ref = _ref()
+    if db_errors.is_unavailable(exc):
+        _db_logger.error("[ref %s] database unavailable for %s %s: %s", ref, request.method, request.url.path,
+                         db_errors.summary(exc))
+        return JSONResponse(status_code=503, content={"detail": DB_UNAVAILABLE, "request_id": ref},
+                            headers={"Retry-After": "5"})
+    _db_logger.error("[ref %s] database error for %s %s", ref, request.method, request.url.path, exc_info=exc)
+    return JSONResponse(status_code=500, content={"detail": INTERNAL_ERROR, "request_id": ref})
+
+
+# Shed load beyond MAX_IN_FLIGHT concurrent requests with a quick 503 (see load_shedding.py).
+# Added before CORS so CORS wraps it and browsers can read the 503.
+app.add_middleware(load_shedding.InFlightLimit, limit=load_shedding.MAX_IN_FLIGHT)
 
 app.add_middleware(
     CORSMiddleware,
@@ -68,12 +112,8 @@ with SessionLocal() as _db:
     guest.cleanup_expired_guests(_db)
 
 # Dependency: get DB session
-def get_db():
-    db = database.SessionLocal()
-    try:
-        yield db
-    finally:
-        db.close()
+# One session per request, shared with the token check (see database/database.py)
+get_db = database.get_db
 
 # root endpoint
 @app.get("/")
@@ -197,12 +237,14 @@ def create_category_endpoint(
 @app.put("/categories/{category_id}", response_model=schemas.CategoryResponse)
 def update_category_endpoint(
     category_id: int,
-    category_update: schemas.CategoryCreate,
+    category_update: schemas.CategoryUpdate,
     db: Session = Depends(get_db),
     current_user: dict = Depends(auth.get_current_user)
 ):
     category = crud.get_category_by_id(db, category_id)
     who = households.require_row(db, current_user['user_id'], category, "manage", "Category")
+    if len(category_update.name) > schemas.MAX_CATEGORY_NAME and category_update.name != category.name:
+        raise HTTPException(status_code=422, detail=f"Category name can be at most {schemas.MAX_CATEGORY_NAME} characters")
     existing = crud.get_category_by_name(db, category_update.name, who)
     if existing and existing.category_id != category_id:
         raise HTTPException(status_code=400, detail="Category already exists")
@@ -266,7 +308,7 @@ def create_expense_endpoint(
 @app.put("/expenses/{expense_id}", response_model=None)
 def update_expense_endpoint(
     expense_id: int,
-    expense_update: schemas.ExpenseCreate,
+    expense_update: schemas.ExpenseUpdate,
     db: Session = Depends(get_db),
     current_user: dict = Depends(auth.get_current_user)
 ):
@@ -274,6 +316,9 @@ def update_expense_endpoint(
     # Authorized from the expense's own household_id: another user's expense, or a household
     # the user isn't (or is no longer) in, looks exactly like a missing one (404)
     who = households.require_row(db, current_user['user_id'], expense, "edit", "Expense")
+    if (len(expense_update.description) > schemas.MAX_EXPENSE_DESCRIPTION
+            and expense_update.description != expense.description):
+        raise HTTPException(status_code=422, detail=f"Description can be at most {schemas.MAX_EXPENSE_DESCRIPTION} characters")
     if not crud.get_user_category(db, expense_update.category_id, who):
         raise HTTPException(status_code=404, detail="Category not found")
     updated_expense = crud.update_expense(
@@ -821,10 +866,19 @@ def pay_bill(bill_id: int, pay: schemas.BillPay = None, db: Session = Depends(ge
                                                     "it may already have been paid")
     _own_category_or_404(db, b.category_id, uid)
     paid_on = pay.paid_on or bills.utc_today()
+    due = b.next_due_date
+    # Compare-and-set: only the request that still sees this due date may advance it. A second,
+    # simultaneous "Mark paid" updates no row and is refused, so it never creates a second expense.
+    moved = db.query(models.RecurringBill).filter(
+        models.RecurringBill.bill_id == b.bill_id,
+        models.RecurringBill.next_due_date == due,
+    ).update({"next_due_date": bills.advance(due, b.frequency, b.anchor_day)}, synchronize_session=False)
+    if moved != 1:
+        db.rollback()
+        raise HTTPException(status_code=409, detail="This bill was just marked paid; it has already been paid")
     expense = models.Expense(user_id=uid, category_id=b.category_id, amount=b.amount, description=b.name,
                              expense_date=datetime.combine(paid_on, datetime.min.time()))
     db.add(expense)
-    b.next_due_date = bills.advance(b.next_due_date, b.frequency, b.anchor_day)
     try:
         db.commit()
     except Exception:
@@ -1027,9 +1081,13 @@ def ai_query(
     if wants_llm:
         # Comparisons are answered from the SQL figures alone, so the model can't drift to other numbers
         facts_only = parsed_intent.intent in (IntentType.compare_months, IntentType.goal_status)
+        context = None if facts_only else build_financial_context(db, who)
+        # Give the database connection back before waiting on the model (up to ~30 s): under load,
+        # connections held during AI calls starved every other request
+        db.close()
         reply = generate_llm_reply(
             query=ai_request.query,
-            financial_context=None if facts_only else build_financial_context(db, who),
+            financial_context=context,
             history=ai_request.context,
             computed={"response": result.response, "data": result.data},
             facts_only=facts_only,
