@@ -24,6 +24,8 @@ import { readError, deleteUser } from './services/api';
 import { startDemo, upgradeDemo } from './services/auth';
 import { formatCurrency, pluralize, todayMDY } from './utils/format';
 import PrivacyNotice from './PrivacyNotice';
+import { useColdStart } from './services/useColdStart';
+import { wakeServer } from './services/coldStart';
 
 const API_BASE = import.meta.env.VITE_API_URL || 'http://127.0.0.1:8000';
 const TEMPLATES_KEY = 'spendsense_templates';
@@ -561,6 +563,10 @@ function AuthPage({ onLogin }) {
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(false);
   const [passwordErrors, setPasswordErrors] = useState([]);
+  // While the free-plan server wakes up, the buttons wait too, so people don't tap repeatedly
+  const { waking } = useColdStart();
+  const busy = loading || waking;
+  useEffect(() => { wakeServer(); }, []);   // start waking it while the user types
 
   const handleDemo = async () => {
     setError('');
@@ -635,17 +641,17 @@ function AuthPage({ onLogin }) {
           {error && (
             <div className={`p-3 rounded-lg text-sm ${error.includes('created') ? 'bg-green-50 text-green-700' : 'bg-red-50 text-red-700'}`}>{error}</div>
           )}
-          <button type="submit" disabled={loading}
+          <button type="submit" disabled={busy} aria-busy={busy}
             className="w-full py-3 bg-gradient-to-r from-indigo-600 to-purple-600 text-white rounded-lg font-medium hover:shadow-lg transition disabled:opacity-50">
-            {loading ? 'Please wait...' : isLogin ? 'Login' : 'Create Account'}
+            {waking ? 'Waiting for the server...' : loading ? 'Please wait...' : isLogin ? 'Login' : 'Create Account'}
           </button>
         </form>
 
         <div className="mt-6 text-center">
           <div className="flex items-center gap-3 text-xs text-gray-400 mb-4"><span className="flex-1 h-px bg-gray-200" />or<span className="flex-1 h-px bg-gray-200" /></div>
-          <button type="button" onClick={handleDemo} disabled={loading}
+          <button type="button" onClick={handleDemo} disabled={busy} aria-busy={busy}
             className="w-full py-3 border-2 border-indigo-200 text-indigo-700 rounded-lg font-medium hover:bg-indigo-50 transition disabled:opacity-50">
-            Try the demo
+            {waking ? 'Waiting for the server...' : 'Try the demo'}
           </button>
           <p className="text-xs text-gray-500 mt-2">No sign-up. Sample data, deleted after 24 hours.</p>
         </div>
