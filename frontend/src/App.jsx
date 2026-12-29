@@ -1,7 +1,7 @@
-import React, { useState, useEffect, useRef } from 'react';
+import React, { useState, useEffect, useRef, useMemo } from 'react';
 import {
   BarChart, Bar, LineChart, Line, PieChart, Pie, Cell,
-  XAxis, YAxis, CartesianGrid, Tooltip, Legend, ResponsiveContainer
+  XAxis, YAxis, CartesianGrid, Tooltip, Legend, ResponsiveContainer, LabelList
 } from 'recharts';
 import {
   DollarSign, TrendingUp, Calendar, CreditCard, MessageCircle,
@@ -23,13 +23,13 @@ const INITIAL_JOIN_CODE = typeof window !== 'undefined' ? takeJoinCode() : null;
 import { readError, deleteUser } from './services/api';
 import { startDemo, upgradeDemo } from './services/auth';
 import { formatCurrency, pluralize, todayMDY } from './utils/format';
+import { categoryItems, pieOrder } from './utils/categoryColors';
 import PrivacyNotice from './PrivacyNotice';
 import { useColdStart } from './services/useColdStart';
 import { wakeServer } from './services/coldStart';
 
 const API_BASE = import.meta.env.VITE_API_URL || 'http://127.0.0.1:8000';
 const TEMPLATES_KEY = 'spendsense_templates';
-const COLORS = ['#6366f1', '#8b5cf6', '#ec4899', '#f59e0b', '#10b981', '#3b82f6'];
 
 function getAuthHeaders() {
   const token = localStorage.getItem('access_token');
@@ -662,6 +662,27 @@ function AuthPage({ onLogin }) {
 
 // ── Dashboard ──────────────────────────────────────────────────────────────
 
+// Call onOutside when the user taps or clicks anywhere outside `ref`, while `active`. Used to close
+// chart highlights and tooltips on phones, where there's no "mouse leaves" to close them.
+function useOutsideTap(ref, active, onOutside) {
+  useEffect(() => {
+    if (!active) return undefined;
+    const handler = (e) => { if (ref.current && !ref.current.contains(e.target)) onOutside(); };
+    document.addEventListener('pointerdown', handler);
+    return () => document.removeEventListener('pointerdown', handler);
+  }, [ref, active, onOutside]);
+}
+
+// Hover highlights only where there's a real hover (mouse, trackpad); on touch screens a tap would
+// otherwise leave a "hover" stuck on.
+const CAN_HOVER = typeof window !== 'undefined' && window.matchMedia?.('(hover: hover)').matches;
+
+const pct = (value, total) => {
+  const p = total ? value / total * 100 : 0;
+  return p > 0 && p < 1 ? '<1%' : `${Math.round(p)}%`;
+};
+
+
 function Dashboard({ user, view = null }) {
   const now = new Date();
   const [selectedMonth, setSelectedMonth] = useState(now.getMonth() + 1);
@@ -712,6 +733,24 @@ function Dashboard({ user, view = null }) {
   const monthLabel = new Date(selectedYear, selectedMonth - 1).toLocaleDateString('en-US', { month: 'long', year: 'numeric' });
   const categoryData = stats?.by_category ? Object.entries(stats.by_category).map(([name, value]) => ({ name, value })) : [];
   const isCurrentMonth = selectedYear === now.getFullYear() && selectedMonth === now.getMonth() + 1;
+
+  // One color per category for the pie, the bars and the list (utils/categoryColors.js)
+  const items = useMemo(() => categoryItems(stats?.by_category), [stats]);   // largest first
+  const pieData = useMemo(() => pieOrder(items), [items]);                     // clash-free order
+  const categoryTotal = items.reduce((sum, c) => sum + c.value, 0);
+  // Tap a slice or a list row to highlight it; tap it again or anywhere else to clear
+  const [selectedCat, setSelectedCat] = useState(null);
+  const [hoveredCat, setHoveredCat] = useState(null);
+  const shownCat = hoveredCat ?? selectedCat;
+  const pieCardRef = useRef(null);
+  const clearSelection = React.useCallback(() => setSelectedCat(null), []);
+  useOutsideTap(pieCardRef, selectedCat !== null, clearSelection);
+  const toggleCat = (name) => setSelectedCat(c => (c === name ? null : name));
+  // Monthly Spending tooltip: closes when tapping outside the chart
+  const [trendTip, setTrendTip] = useState(false);
+  const trendRef = useRef(null);
+  const closeTrendTip = React.useCallback(() => setTrendTip(false), []);
+  useOutsideTap(trendRef, trendTip, closeTrendTip);
 
   if (loading) return <div className="text-center py-12 text-gray-500">Loading dashboard...</div>;
 
@@ -798,47 +837,80 @@ function Dashboard({ user, view = null }) {
         </div>
       )}
 
-      {/* Charts row */}
-      <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-        <div className="bg-white rounded-xl p-6 shadow-lg border border-gray-100">
+      {/* Charts row: each card as tall as its own chart (the pie card's list makes it taller) */}
+      <div className="grid grid-cols-1 lg:grid-cols-2 lg:items-start gap-6">
+        <div ref={pieCardRef} className="bg-white rounded-xl p-4 sm:p-6 shadow-lg border border-gray-100">
           <h3 className="text-lg font-semibold text-gray-900 mb-4">Spending by Category</h3>
-          {categoryData.length > 0 ? (
-            <ResponsiveContainer width="100%" height={280}>
-              <PieChart>
-                <Pie data={categoryData} cx="50%" cy="45%" outerRadius={90} dataKey="value" nameKey="name">
-                  {categoryData.map((_, i) => <Cell key={i} fill={COLORS[i % COLORS.length]} />)}
-                </Pie>
-                <Tooltip formatter={(v, name) => [formatCurrency(v), name]} />
-                {/* Legend: name, amount and share of the month for each slice */}
-                <Legend verticalAlign="bottom" iconType="circle"
-                  formatter={(name, entry) => {
-                    const total = categoryData.reduce((sum, c) => sum + c.value, 0) || 1;
-                    const value = entry.payload.value;
-                    return `${name} — ${formatCurrency(value)} (${Math.round(value / total * 100)}%)`;
-                  }} />
-              </PieChart>
-            </ResponsiveContainer>
+          {items.length > 0 ? (
+            <>
+              {/* The pie is sized by its box (a percentage radius), so it always fits the card */}
+              <div className="h-56 sm:h-64"
+                onPointerDown={e => { if (!e.target.closest('.recharts-pie-sector')) setSelectedCat(null); }}>
+                <ResponsiveContainer width="100%" height="100%">
+                  <PieChart margin={{ top: 4, right: 4, bottom: 4, left: 4 }}>
+                    <Pie data={pieData} dataKey="value" nameKey="name" cx="50%" cy="50%" outerRadius="92%"
+                      startAngle={90} endAngle={-270} stroke="#ffffff" strokeWidth={2} isAnimationActive={false}
+                      onClick={(_, i) => toggleCat(pieData[i].name)}
+                      onMouseEnter={(_, i) => { if (CAN_HOVER) setHoveredCat(pieData[i].name); }}
+                      onMouseLeave={() => setHoveredCat(null)}>
+                      {pieData.map(d => (
+                        <Cell key={d.name} fill={d.color} fillOpacity={shownCat && shownCat !== d.name ? 0.25 : 1}
+                          className="cursor-pointer outline-none" aria-label={`${d.name}: ${formatCurrency(d.value)}`} />
+                      ))}
+                    </Pie>
+                  </PieChart>
+                </ResponsiveContainer>
+              </div>
+              {/* The legend is a plain list below the chart (never inside the SVG, so it can't
+                  overlap the pie): name, amount and share of the month */}
+              <ul className="mt-4 space-y-0.5" aria-label="Spending by category">
+                {items.map(d => (
+                  <li key={d.name}>
+                    <button type="button" data-legend-item={d.name} aria-pressed={selectedCat === d.name}
+                      onClick={() => toggleCat(d.name)}
+                      onMouseEnter={() => { if (CAN_HOVER) setHoveredCat(d.name); }}
+                      onMouseLeave={() => setHoveredCat(null)}
+                      className={`w-full flex items-center gap-3 rounded-lg px-2 py-1.5 text-left text-sm transition ${shownCat === d.name ? 'bg-gray-100' : 'hover:bg-gray-50'}`}>
+                      <span aria-hidden="true" className="h-3 w-3 flex-shrink-0 rounded-sm" style={{ backgroundColor: d.color }} />
+                      <span className="min-w-0 flex-1 truncate text-gray-800" title={d.includes ? d.includes.join(', ') : d.name}>
+                        {d.name}{d.includes && <span className="text-gray-500"> ({d.includes.length})</span>}
+                      </span>
+                      <span className="tabular-nums text-gray-900">{formatCurrency(d.value)}</span>
+                      <span className="w-10 text-right tabular-nums text-gray-500">{pct(d.value, categoryTotal)}</span>
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            </>
           ) : <div className="text-center text-gray-400 py-20">No expenses this month</div>}
         </div>
 
-        <div className="bg-white rounded-xl p-6 shadow-lg border border-gray-100">
+        <div className="bg-white rounded-xl p-4 sm:p-6 shadow-lg border border-gray-100">
           <h3 className="text-lg font-semibold text-gray-900 mb-4">Category Breakdown</h3>
-          {categoryData.length > 0 ? (
-            <ResponsiveContainer width="100%" height={280}>
-              <BarChart data={categoryData}>
-                <CartesianGrid strokeDasharray="3 3" />
-                <XAxis dataKey="name" tick={{ fontSize: 12 }} />
-                <YAxis tickFormatter={v => formatCurrency(v, { whole: true })} tick={{ fontSize: 12 }} />
-                <Tooltip formatter={v => [formatCurrency(v), 'Spent']} />
-                <Bar dataKey="value" fill="#6366f1" radius={[4, 4, 0, 0]} />
-              </BarChart>
-            </ResponsiveContainer>
+          {items.length > 0 ? (
+            /* Horizontal bars: every category name fits, even at 375 px. Amounts are written at
+               the end of each bar, so there's no tooltip to get stuck open on a phone. */
+            <div style={{ height: items.length * 36 + 8 }}>
+              <ResponsiveContainer width="100%" height="100%">
+                <BarChart data={items} layout="vertical" margin={{ top: 0, right: 76, bottom: 0, left: 0 }} barCategoryGap={8}>
+                  <XAxis type="number" hide domain={[0, 'dataMax']} />
+                  <YAxis type="category" dataKey="name" width={104} axisLine={false} tickLine={false}
+                    tick={{ fontSize: 12, fill: '#374151' }}
+                    tickFormatter={n => (n.length > 15 ? `${n.slice(0, 14)}…` : n)} />
+                  <Bar dataKey="value" radius={[0, 4, 4, 0]} isAnimationActive={false}>
+                    {items.map(d => <Cell key={d.name} fill={d.color} />)}
+                    <LabelList dataKey="value" position="right" formatter={v => formatCurrency(v)}
+                      style={{ fontSize: 12, fill: '#111827' }} />
+                  </Bar>
+                </BarChart>
+              </ResponsiveContainer>
+            </div>
           ) : <div className="text-center text-gray-400 py-20">No expenses this month</div>}
         </div>
       </div>
 
       {/* Monthly trend line chart */}
-      <div className="bg-white rounded-xl p-6 shadow-lg border border-gray-100">
+      <div ref={trendRef} className="bg-white rounded-xl p-4 sm:p-6 shadow-lg border border-gray-100">
         <div className="flex items-center justify-between mb-4">
           <h3 className="text-lg font-semibold text-gray-900">Monthly Spending</h3>
           <div className="flex gap-1">
@@ -851,16 +923,21 @@ function Dashboard({ user, view = null }) {
           </div>
         </div>
         {trendData.length > 0 ? (
-          <ResponsiveContainer width="100%" height={260}>
-            <LineChart data={trendData} margin={{ top: 8, right: 24, left: 0, bottom: 4 }}>
+          <div className="h-56 sm:h-64">
+          <ResponsiveContainer width="100%" height="100%">
+            <LineChart data={trendData} margin={{ top: 8, right: 16, left: 0, bottom: 4 }}
+              onMouseMove={() => { if (!trendTip) setTrendTip(true); }}
+              onMouseLeave={() => setTrendTip(false)}>
               <CartesianGrid strokeDasharray="3 3" />
-              <XAxis dataKey="label" tick={{ fontSize: 12 }} />
-              <YAxis tickFormatter={v => formatCurrency(v, { whole: true })} tick={{ fontSize: 12 }} />
-              <Tooltip formatter={v => [formatCurrency(v), 'Spending']} />
+              <XAxis dataKey="label" tick={{ fontSize: 12 }} interval="preserveStartEnd" minTickGap={16} />
+              <YAxis tickFormatter={v => formatCurrency(v, { whole: true })} tick={{ fontSize: 12 }} width={56} />
+              {/* Closed when tapping outside the chart (trendTip), so it can't stay open on a phone */}
+              <Tooltip active={trendTip ? undefined : false} formatter={v => [formatCurrency(v), 'Spending']} />
               <Line type="monotone" dataKey="total" stroke="#6366f1" strokeWidth={2.5}
                 dot={{ r: 4, fill: '#6366f1' }} activeDot={{ r: 6 }} />
             </LineChart>
           </ResponsiveContainer>
+          </div>
         ) : <div className="text-center text-gray-400 py-16">No trend data yet</div>}
       </div>
     </div>
