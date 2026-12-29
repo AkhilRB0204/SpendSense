@@ -16,6 +16,7 @@ from fastapi import Request
 
 import csv_import
 import bills
+import goals
 import guest
 import auth  # Import the module, not individual functions yet
 from database import models, database, schemas, crud
@@ -25,7 +26,7 @@ from database.migrations import run_migrations
 from ai.processor import process_ai_query
 from ai.parser import parse_intent
 import budget_alerts
-from ai.llm import llm_enabled, build_financial_context, generate_llm_reply
+from ai.llm import llm_enabled, build_financial_context, generate_llm_reply, GOALS_FACTS_PROMPT
 from ai.schemas import AIRequest, AIResponse, ParsedIntent, TimeRange, IntentType, QueryType
 from fastapi.middleware.cors import CORSMiddleware
 
@@ -401,6 +402,159 @@ def import_commit(
         raise HTTPException(status_code=500, detail="Import failed; nothing was saved")
     return {"imported": len(new), "skipped_duplicates": len(skipped), "skipped_rows": skipped}
 
+# SAVINGS GOALS
+# Every query goes through goals.py, which filters by the logged-in user; another user's goal or
+# contribution behaves exactly like one that doesn't exist (404). Progress is SUM(contributions),
+# computed when read; forecasts are estimates computed on the server.
+
+def _own_goal_or_404(db: Session, goal_id: int, user_id: int) -> models.SavingsGoal:
+    goal = goals.get_user_goal(db, goal_id, user_id)
+    if not goal:
+        raise HTTPException(status_code=404, detail="Goal not found")
+    return goal
+
+
+def _goal_response(db: Session, user_id: int, goal_id: int, detail: bool = False) -> dict:
+    g = next(g for g in goals.user_forecasts(db, user_id) if g["goal_id"] == goal_id)
+    if detail:
+        g["contributions"] = [_contribution_response(c) for c in goals.goal_contributions(db, goal_id, user_id)]
+    return g
+
+
+def _contribution_response(c: models.GoalContribution) -> dict:
+    return {"contribution_id": c.contribution_id, "goal_id": c.goal_id, "amount": c.amount,
+            "contributed_on": c.contributed_on, "note": c.note}
+
+
+def _check_contribution_date(d):
+    if d > goals.latest_contribution_date():
+        raise HTTPException(status_code=422, detail="Contribution date can't be in the future")
+
+
+@app.get("/goals", response_model=List[schemas.GoalResponse])
+def list_goals(db: Session = Depends(get_db), current_user: dict = Depends(auth.get_current_user)):
+    return goals.user_forecasts(db, current_user["user_id"])
+
+
+@app.get("/goals/summary", response_model=schemas.GoalsSummary)
+def goals_summary(db: Session = Depends(get_db), current_user: dict = Depends(auth.get_current_user)):
+    """Dashboard card: totals and the soonest unreached goal's forecast sentence."""
+    return goals.summary(db, current_user["user_id"])
+
+
+@app.post("/goals", response_model=schemas.GoalResponse, status_code=201)
+def create_goal(goal: schemas.GoalCreate, db: Session = Depends(get_db),
+                current_user: dict = Depends(auth.get_current_user)):
+    uid = current_user["user_id"]
+    if goal.target_date <= bills.utc_today():
+        raise HTTPException(status_code=422, detail="Target date must be in the future")
+    if goals.count_goals(db, uid) >= schemas.MAX_GOALS_PER_USER:
+        raise HTTPException(status_code=422, detail=f"You can have at most {schemas.MAX_GOALS_PER_USER} goals")
+    name = goals.clean_text(goal.name)
+    if not name:
+        raise HTTPException(status_code=422, detail="Name is required")
+    g = models.SavingsGoal(user_id=uid, name=name, target_amount=goal.target_amount, target_date=goal.target_date)
+    db.add(g)
+    db.commit()
+    return _goal_response(db, uid, g.goal_id)
+
+
+@app.get("/goals/{goal_id}", response_model=schemas.GoalDetailResponse)
+def get_goal(goal_id: int, db: Session = Depends(get_db), current_user: dict = Depends(auth.get_current_user)):
+    uid = current_user["user_id"]
+    _own_goal_or_404(db, goal_id, uid)
+    return _goal_response(db, uid, goal_id, detail=True)
+
+
+@app.put("/goals/{goal_id}", response_model=schemas.GoalResponse)
+def update_goal(goal_id: int, update: schemas.GoalUpdate, db: Session = Depends(get_db),
+                current_user: dict = Depends(auth.get_current_user)):
+    uid = current_user["user_id"]
+    g = _own_goal_or_404(db, goal_id, uid)
+    fields = update.model_dump(exclude_unset=True)
+    if any(v is None for v in fields.values()):
+        raise HTTPException(status_code=422, detail="Fields can't be set to null")
+    if "name" in fields:
+        fields["name"] = goals.clean_text(fields["name"])
+        if not fields["name"]:
+            raise HTTPException(status_code=422, detail="Name is required")
+    for k, v in fields.items():
+        setattr(g, k, v)
+    db.commit()
+    return _goal_response(db, uid, goal_id)
+
+
+@app.delete("/goals/{goal_id}", status_code=204)
+def delete_goal(goal_id: int, db: Session = Depends(get_db), current_user: dict = Depends(auth.get_current_user)):
+    g = _own_goal_or_404(db, goal_id, current_user["user_id"])
+    g.deleted_at = datetime.utcnow()  # soft delete; its contributions stay but are no longer reachable
+    db.commit()
+
+
+@app.post("/goals/{goal_id}/contributions", response_model=schemas.ContributionResponse, status_code=201)
+def add_contribution(goal_id: int, body: schemas.ContributionCreate, db: Session = Depends(get_db),
+                     current_user: dict = Depends(auth.get_current_user)):
+    uid = current_user["user_id"]
+    _own_goal_or_404(db, goal_id, uid)
+    on = body.contributed_on or bills.utc_today()
+    _check_contribution_date(on)
+    if goals.count_contributions(db, goal_id, uid) >= schemas.MAX_CONTRIBUTIONS_PER_GOAL:
+        raise HTTPException(status_code=422, detail=f"A goal can have at most {schemas.MAX_CONTRIBUTIONS_PER_GOAL} contributions")
+    c = models.GoalContribution(goal_id=goal_id, user_id=uid, amount=body.amount, contributed_on=on,
+                                note=goals.clean_text(body.note))
+    db.add(c)
+    db.commit()
+    db.refresh(c)
+    return _contribution_response(c)
+
+
+@app.put("/goals/{goal_id}/contributions/{contribution_id}", response_model=schemas.ContributionResponse)
+def update_contribution(goal_id: int, contribution_id: int, body: schemas.ContributionUpdate,
+                        db: Session = Depends(get_db), current_user: dict = Depends(auth.get_current_user)):
+    uid = current_user["user_id"]
+    c = goals.get_user_contribution(db, goal_id, contribution_id, uid)
+    if not c:
+        raise HTTPException(status_code=404, detail="Contribution not found")
+    fields = body.model_dump(exclude_unset=True)
+    if any(fields.get(k) is None for k in ("amount", "contributed_on") if k in fields):
+        raise HTTPException(status_code=422, detail="Amount and date can't be set to null")
+    if "contributed_on" in fields:
+        _check_contribution_date(fields["contributed_on"])
+    if "note" in fields:
+        fields["note"] = goals.clean_text(fields["note"])
+    for k, v in fields.items():
+        setattr(c, k, v)
+    db.commit()
+    db.refresh(c)
+    return _contribution_response(c)
+
+
+@app.delete("/goals/{goal_id}/contributions/{contribution_id}", status_code=204)
+def delete_contribution(goal_id: int, contribution_id: int, db: Session = Depends(get_db),
+                        current_user: dict = Depends(auth.get_current_user)):
+    c = goals.get_user_contribution(db, goal_id, contribution_id, current_user["user_id"])
+    if not c:
+        raise HTTPException(status_code=404, detail="Contribution not found")
+    db.delete(c)
+    db.commit()
+
+
+@app.get("/users/me/savings-settings", response_model=schemas.SavingsSettingsResponse)
+def get_savings_settings(db: Session = Depends(get_db), current_user: dict = Depends(auth.get_current_user)):
+    return {"monthly_savings": goals.monthly_savings(db, current_user["user_id"])}
+
+
+@app.put("/users/me/savings-settings", response_model=schemas.SavingsSettingsResponse)
+def set_savings_settings(body: schemas.SavingsSettings, db: Session = Depends(get_db),
+                         current_user: dict = Depends(auth.get_current_user)):
+    user = crud.get_user_by_id(db, current_user["user_id"])
+    if not user or user.deleted_at:
+        raise HTTPException(status_code=404, detail="User not found")
+    user.monthly_savings = body.monthly_savings
+    db.commit()
+    return {"monthly_savings": user.monthly_savings}
+
+
 # RECURRING BILLS
 # Every query goes through bills.user_bills / bills.get_user_bill, which filter by the logged-in
 # user; another user's bill id behaves exactly like one that doesn't exist (404).
@@ -698,17 +852,21 @@ def ai_query(
                             "this answer comes from SpendSense's built-in calculator. Create an account for more.)")
     if wants_llm:
         # Comparisons are answered from the SQL figures alone, so the model can't drift to other numbers
-        facts_only = parsed_intent.intent == IntentType.compare_months
+        facts_only = parsed_intent.intent in (IntentType.compare_months, IntentType.goal_status)
         reply = generate_llm_reply(
             query=ai_request.query,
             financial_context=None if facts_only else build_financial_context(db, current_user['user_id']),
             history=ai_request.context,
             computed={"response": result.response, "data": result.data},
             facts_only=facts_only,
+            facts_prompt=GOALS_FACTS_PROMPT if parsed_intent.intent == IntentType.goal_status else None,
         )
         if reply:
             result.response = reply
             result.execution_status = "success"
+    if parsed_intent.intent == IntentType.goal_status and result.data and result.data.get("count"):
+        # Added by the server, whoever wrote the reply, so it can never be left out
+        result.response += f"\n\n{goals.DISCLAIMER}"
     return result
 
 # Monthly Expense Summary

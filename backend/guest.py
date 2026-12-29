@@ -19,6 +19,7 @@ from sqlalchemy.orm import Session
 
 from auth import hash_password
 from database import crud, models
+import goals as goals_mod
 
 GUEST_LIFETIME = timedelta(hours=24)
 GUEST_EMAIL_DOMAIN = "guest.spendsense.invalid"   # .invalid is reserved: can never be a real address
@@ -104,6 +105,11 @@ def _next_on_day(today: date, day: int) -> date:
     return d if d > today else bills.advance(d, "monthly", day)
 
 
+SAMPLE_MONTHLY_SAVINGS = Decimal("300.00")
+SAMPLE_GOAL = {"name": "Emergency fund", "target": Decimal("3000.00"), "months": 8,
+               "contributions": [(2, "400.00", "Starting balance"), (1, "300.00", None)]}
+
+
 def seed_sample_data(db: Session, user_id: int, today: date) -> None:
     cats = {c.name: c.category_id for c in crud.get_user_categories(db, user_id)}
     stamp = datetime.combine(today, datetime.min.time())
@@ -119,6 +125,15 @@ def seed_sample_data(db: Session, user_id: int, today: date) -> None:
         db.add(models.RecurringBill(user_id=user_id, category_id=cats[cat], name=name, amount=Decimal(amt),
                                     frequency=freq, next_due_date=_next_on_day(today, day), anchor_day=day,
                                     is_active=True))
+    # One sample savings goal with a monthly figure, so the Goals page shows a forecast
+    db.query(models.User).filter(models.User.user_id == user_id).update({"monthly_savings": SAMPLE_MONTHLY_SAVINGS})
+    goal = models.SavingsGoal(user_id=user_id, name=SAMPLE_GOAL["name"], target_amount=SAMPLE_GOAL["target"],
+                              target_date=goals_mod.add_months(today, SAMPLE_GOAL["months"]))
+    db.add(goal)
+    db.flush()
+    for months_ago, amt, note in SAMPLE_GOAL["contributions"]:
+        db.add(models.GoalContribution(goal_id=goal.goal_id, user_id=user_id, amount=Decimal(amt),
+                                       contributed_on=goals_mod.add_months(today, -months_ago), note=note))
     db.commit()
 
 
@@ -130,7 +145,8 @@ def cleanup_expired_guests(db: Session, now: datetime = None) -> int:
     if not ids:
         return 0
     # Children before parents (foreign keys): bills, expenses and budgets reference categories.
-    for model in (models.RecurringBill, models.Expense, models.Budget, models.ChatMessage, models.Category):
+    for model in (models.GoalContribution, models.SavingsGoal, models.RecurringBill, models.Expense,
+                  models.Budget, models.ChatMessage, models.Category):
         db.query(model).filter(model.user_id.in_(ids)).delete(synchronize_session=False)
     db.query(models.User).filter(models.User.user_id.in_(ids)).delete(synchronize_session=False)
     db.commit()

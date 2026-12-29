@@ -67,6 +67,7 @@ class IntentType(str, Enum):
     highest_expense = "highest_expense"
     advice = "advice"
     budget_check = "budget_check"
+    goal_status = "goal_status"  # progress / forecast for savings goals
     suggest_budget = "suggest_budget"
     create_expense = "create_expense"
     unknown = "unknown"  # query didn't match anything the app can answer

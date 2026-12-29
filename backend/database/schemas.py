@@ -439,3 +439,130 @@ class BillSuggestion(BaseModel):
     next_due_date: date
     occurrences: int
     last_date: date
+
+
+# ---------------------------------------------------------------- savings goals
+# Names and notes are also redacted (card / account numbers) in goals.py before they're stored.
+
+MAX_GOALS_PER_USER = 50
+MAX_CONTRIBUTIONS_PER_GOAL = 1000  # keeps SUM(contributions) far inside NUMERIC(12, 2)
+
+
+def _goal_date(v):
+    if v is None or isinstance(v, date) and not isinstance(v, datetime):
+        d = v
+    elif isinstance(v, datetime):
+        d = v.date()
+    else:
+        d = parse_user_date(v).date()
+    if d is not None and not 1900 <= d.year <= 2100:
+        raise ValueError("Date must be between 1900 and 2100")
+    return d
+
+
+def _goal_name(v):
+    if v is None:
+        return v
+    v = " ".join(v.split())
+    if not v:
+        raise ValueError("Name is required")
+    return v
+
+
+def _note(v):
+    if v is None:
+        return v
+    v = " ".join(v.split())
+    return v or None
+
+
+class GoalCreate(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    name: str = Field(max_length=100)
+    target_amount: ExpenseAmountIn  # same limits as an expense
+    target_date: date               # must be after today (checked in the endpoint, on the server's clock)
+
+    _name = field_validator("name")(classmethod(lambda cls, v: _goal_name(v)))
+    _date = field_validator("target_date", mode="before")(classmethod(lambda cls, v: _goal_date(v)))
+
+
+class GoalUpdate(BaseModel):
+    """Only the fields sent are changed. An edit may keep a target date that has passed."""
+    model_config = ConfigDict(extra="forbid")
+    name: Optional[str] = Field(default=None, max_length=100)
+    target_amount: Optional[ExpenseAmountIn] = None
+    target_date: Optional[date] = None
+
+    _name = field_validator("name")(classmethod(lambda cls, v: _goal_name(v)))
+    _date = field_validator("target_date", mode="before")(classmethod(lambda cls, v: _goal_date(v)))
+
+
+class ContributionCreate(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    amount: ExpenseAmountIn          # always positive; withdrawals aren't tracked
+    contributed_on: Optional[date] = None  # defaults to today; can't be in the future
+    note: Optional[str] = Field(default=None, max_length=255)
+
+    _date = field_validator("contributed_on", mode="before")(classmethod(lambda cls, v: _goal_date(v)))
+    _note = field_validator("note")(classmethod(lambda cls, v: _note(v)))
+
+
+class ContributionUpdate(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    amount: Optional[ExpenseAmountIn] = None
+    contributed_on: Optional[date] = None
+    note: Optional[str] = Field(default=None, max_length=255)  # null or "" clears it
+
+    _date = field_validator("contributed_on", mode="before")(classmethod(lambda cls, v: _goal_date(v)))
+    _note = field_validator("note")(classmethod(lambda cls, v: _note(v)))
+
+
+class SavingsSettings(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    monthly_savings: Optional[ExpenseAmountIn] = None  # null = not set (no forecast)
+
+
+class SavingsSettingsResponse(BaseModel):
+    monthly_savings: Optional[Money] = None
+
+
+class ContributionResponse(BaseModel):
+    contribution_id: int
+    goal_id: int
+    amount: Money
+    contributed_on: date
+    note: Optional[str] = None
+
+
+class GoalForecast(BaseModel):
+    status: Literal["reached", "ahead", "on_track", "behind", "target_date_passed", "no_forecast"]
+    projected_date: Optional[date] = None
+    required_monthly: Optional[Money] = None  # for "behind": what it would take to make the target date
+    sentence: str
+    is_estimate: bool = True
+
+
+class GoalResponse(BaseModel):
+    goal_id: int
+    name: str
+    target_amount: Money
+    target_date: date
+    saved: Money       # SUM(contributions), computed when read
+    remaining: Money
+    percent: float
+    forecast: GoalForecast
+    created_at: Optional[datetime] = None
+    updated_at: Optional[datetime] = None
+
+
+class GoalDetailResponse(GoalResponse):
+    contributions: List[ContributionResponse]
+
+
+class GoalsSummary(BaseModel):
+    count: int
+    total_saved: Money
+    total_target: Money
+    monthly_savings: Optional[Money] = None
+    next_goal: Optional[GoalResponse] = None  # the earliest unreached goal
+    disclaimer: str

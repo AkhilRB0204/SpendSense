@@ -56,6 +56,26 @@ def _normalize_query(query: str) -> str:
     query = re.sub(r'[^\w\s]', '', query)  # Remove punctuation
     return query
 
+# Questions about savings-goal progress only. Merely mentioning a goal ("my goal is to spend less
+# on food, how did I do?") is a spending question and must not land here.
+GOAL_PROGRESS = [
+    r'\b(on track|ahead|behind|keeping up)\b.*\b(savings? )?goals?\b',             # am i on track for my goals
+    r'\b(how|hows)\b.*\b(savings? goals?|my goals)\b.*\b(doing|going|coming along|looking|progressing)\b',
+    r'\b(when|how long|how soon)\b.*\b(reach|hit|meet|achieve|finish|complete|get to)\b.*\bgoals?\b',
+    r'\b(progress|status)\b.*\b(savings? goals?|my goals?)\b',                      # progress on my goal(s)
+    r'\b(savings? goals?|my goals?)\b\s+(progress|status)\b',
+    r'\bwill i (reach|hit|meet|make)\b.*\bgoals?\b',
+]
+# "my goal is to ...", "goal was to ...": a goal stated as context for some other question
+GOAL_AS_CONTEXT = r'\bgoals? (is|was|are|were) to\b'
+
+
+def is_goal_progress_question(query: str) -> bool:
+    if re.search(GOAL_AS_CONTEXT, query):
+        return False
+    return any(re.search(p, query) for p in GOAL_PROGRESS)
+
+
 def _detect_intent(query: str) -> IntentType:
     "Determine the user's intent based on keywords in the query. Order matters: most specific first."
 
@@ -66,6 +86,8 @@ def _detect_intent(query: str) -> IntentType:
     is_question = re.match(r'(how|what|when|where|which|why|did|do|have|has|was|is|am|can|could|should)\b', query)
     if not is_question and re.search(r'\b(i spent|i paid|i bought|add (an )?expense|log (an )?expense|log a)\b', query):
         return IntentType.create_expense
+    if is_goal_progress_question(query):  # before "on track" (budgets) and "save" (budget tips)
+        return IntentType.goal_status
     if has('forecast', 'predict', 'projection', 'next month', 'will i spend'):
         return IntentType.forecast
     if has('trend', 'trends', 'pattern', 'patterns', 'over time', 'month by month', 'monthly spending', 'history', 'each month', 'per month', 'by month', r'\d+ months', 'past months'):

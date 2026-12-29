@@ -17,6 +17,7 @@ from .schemas import (
 
 from database import crud as db_crud
 import bills as bills_mod
+import goals as goals_mod
 import budget_alerts
 from budget_alerts import pluralize
 
@@ -68,6 +69,9 @@ def process_ai_query(parsed_intent: ParsedIntent, db: Session, user_id: int) -> 
         
         elif parsed_intent.intent == IntentType.create_expense:
             return create_expense_from_nl(parsed_intent, db, user_id)
+
+        elif parsed_intent.intent == IntentType.goal_status:
+            return goal_status(db, user_id)
 
         elif parsed_intent.intent == IntentType.budget_check:
             return check_budget_alerts(db, user_id)
@@ -1097,3 +1101,21 @@ def budget_suggestions_with_limits(parsed_intent: ParsedIntent, db: Session, use
         base_suggestions.response += " Consider setting budget limits to track your progress."
     
     return base_suggestions
+
+def goal_status(db: Session, user_id: int) -> AIResponse:
+    """Savings-goal progress and forecasts, from goals.py (SQL sums + deterministic forecast).
+    The "estimates, not financial advice" label is added by the endpoint, not here."""
+    summary = goals_mod.summary(db, user_id)
+    if not summary["count"]:
+        return AIResponse(response="You haven't set any savings goals yet. Add one on the Goals page.",
+                          data={"goals": [], "count": 0}, execution_status="success")
+    lines = [f"You have {pluralize(summary['count'], 'savings goal')}: ${summary['total_saved']:,.2f} saved "
+             f"of ${summary['total_target']:,.2f}."]
+    lines += [f"- {g['forecast']['sentence']}" for g in summary["goals"]]
+    data = {k: summary[k] for k in ("count", "total_saved", "total_target", "monthly_savings")}
+    data["goals"] = [{"name": g["name"], "target_amount": g["target_amount"], "target_date": g["target_date"],
+                      "saved": g["saved"], "remaining": g["remaining"], "percent": g["percent"],
+                      "status": g["forecast"]["status"], "projected_date": g["forecast"]["projected_date"],
+                      "required_monthly": g["forecast"]["required_monthly"], "sentence": g["forecast"]["sentence"]}
+                     for g in summary["goals"]]
+    return AIResponse(response="\n".join(lines), data=data, execution_status="success")
