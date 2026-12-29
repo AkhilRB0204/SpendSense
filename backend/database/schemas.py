@@ -566,3 +566,78 @@ class GoalsSummary(BaseModel):
     monthly_savings: Optional[Money] = None
     next_goal: Optional[GoalResponse] = None  # the earliest unreached goal
     disclaimer: str
+
+
+# ---------------------------------------------------------------- households (shared budgets)
+# Roles and membership are never accepted from the client except as the *target* of an
+# owner's action (change role, transfer to member X); the acting user always comes from the token.
+
+HouseholdRole = Literal["editor", "viewer"]   # owner is only ever reached by transfer
+
+
+class HouseholdCreate(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    name: str = Field(max_length=100)
+
+    _name = field_validator("name")(classmethod(lambda cls, v: _goal_name(v)))
+
+
+class HouseholdUpdate(HouseholdCreate):
+    pass
+
+
+class HouseholdResponse(BaseModel):
+    household_id: int
+    name: str
+    role: Literal["owner", "editor", "viewer"]  # the requesting user's role
+    member_count: int
+
+
+class MemberResponse(BaseModel):
+    user_id: int
+    name: str
+    role: Literal["owner", "editor", "viewer"]
+    joined_at: Optional[datetime] = None
+
+
+class HouseholdDetailResponse(HouseholdResponse):
+    members: List[MemberResponse]
+
+
+class RoleUpdate(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    role: HouseholdRole
+
+
+class OwnershipTransfer(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    user_id: int
+
+
+class InviteCreate(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    role: HouseholdRole = "editor"
+
+
+class InviteResponse(BaseModel):
+    invite_id: int
+    role: HouseholdRole
+    created_at: datetime
+    expires_at: datetime
+
+
+class InviteCreated(InviteResponse):
+    code: str   # shown once; only its hash is stored
+    link: str   # frontend URL with ?join=CODE
+
+
+class JoinRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    code: str = Field(min_length=1, max_length=200)
+
+
+class HouseholdExpenseResponse(ExpenseResponse):
+    """A shared expense: who added it and who last edited it. Personal views keep ExpenseResponse."""
+    household_id: int
+    added_by: Optional[str] = None
+    edited_by: Optional[str] = None

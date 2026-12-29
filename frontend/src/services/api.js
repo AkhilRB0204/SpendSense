@@ -61,16 +61,18 @@ export async function getUserProfile() {
   return await response.json();
 }
 
-export async function deleteUser() {
-  const response = await fetch(`${API_BASE}/users/me`, {
+// Soft-deletes the account. The server refuses (409) while the user owns a household that has
+// other members; the error message ("Transfer ownership of <name> ...") is passed through as is.
+export async function deleteUser(userId) {
+  const response = await fetch(`${API_BASE}/users/${userId}`, {
     method: "DELETE",
     headers: getAuthHeaders()
   });
-  
+
   if (!response.ok) {
-    throw new Error("Failed to delete user");
+    throw new Error(await readError(response, "Couldn't delete your account"));
   }
-  
+
   return await response.json();
 }
 

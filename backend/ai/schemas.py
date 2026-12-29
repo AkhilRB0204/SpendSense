@@ -13,6 +13,7 @@ class AIRequest(BaseModel):
     context: Optional[List[str]] = None  # Conversation history
     filters: Optional[Dict[str, Any]] = None  # Additional context for the AI
     top_n: Optional[int] = Field(1, ge=1, le=10)  # Number of suggestions/responses
+    household_id: Optional[int] = None  # which view to answer for; membership is checked on the server
 
     @field_validator("query")
     @classmethod

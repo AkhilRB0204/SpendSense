@@ -17,6 +17,9 @@ from fastapi import Request
 import csv_import
 import bills
 import goals
+import households
+import log_safety
+from scope import owns
 import guest
 import auth  # Import the module, not individual functions yet
 from database import models, database, schemas, crud
@@ -44,6 +47,8 @@ origins = [
     "http://127.0.0.1:5173",
     "*",
 ]
+
+log_safety.install()  # never log invite codes (see log_safety.py)
 
 app.add_middleware(
     CORSMiddleware,
@@ -166,6 +171,11 @@ def delete_user_endpoint(
     current_user: dict = Depends(auth.get_current_user)
 ):
     _require_self(user_id, current_user)
+    if not crud.get_user_by_id(db, user_id):
+        raise HTTPException(status_code=404, detail="User not found")
+    # Households first: 409 if this would orphan one with other members; otherwise end every
+    # membership (and delete households owned alone). Committed with the account deletion below.
+    households.release_account(db, user_id)
     deleted_user = crud.soft_delete_user(db, user_id)
     if not deleted_user:
         raise HTTPException(status_code=404, detail="User not found")
@@ -175,12 +185,14 @@ def delete_user_endpoint(
 @app.post("/categories", response_model=schemas.CategoryResponse)
 def create_category_endpoint(
     category: schemas.CategoryCreate,
+    household_id: Optional[int] = Query(None, ge=1),
     db: Session = Depends(get_db),
     current_user: dict = Depends(auth.get_current_user)
 ):
-    if crud.get_category_by_name(db, category.name, current_user['user_id']):
+    who = households.resolve_view(db, current_user['user_id'], household_id, "edit")
+    if crud.get_category_by_name(db, category.name, who):
         raise HTTPException(status_code=400, detail="Category already exists")
-    return crud.create_category(db, category.name, current_user['user_id'])
+    return crud.create_category(db, category.name, who)
 
 @app.put("/categories/{category_id}", response_model=schemas.CategoryResponse)
 def update_category_endpoint(
@@ -189,10 +201,9 @@ def update_category_endpoint(
     db: Session = Depends(get_db),
     current_user: dict = Depends(auth.get_current_user)
 ):
-    category = crud.get_user_category(db, category_id, current_user['user_id'])
-    if not category:
-        raise HTTPException(status_code=404, detail="Category not found")
-    existing = crud.get_category_by_name(db, category_update.name, current_user['user_id'])
+    category = crud.get_category_by_id(db, category_id)
+    who = households.require_row(db, current_user['user_id'], category, "manage", "Category")
+    existing = crud.get_category_by_name(db, category_update.name, who)
     if existing and existing.category_id != category_id:
         raise HTTPException(status_code=400, detail="Category already exists")
     category.name = category_update.name
@@ -206,9 +217,8 @@ def delete_category_endpoint(
     db: Session = Depends(get_db),
     current_user: dict = Depends(auth.get_current_user)
 ):
-    category = crud.get_user_category(db, category_id, current_user['user_id'])
-    if not category:
-        raise HTTPException(status_code=404, detail="Category not found")
+    category = crud.get_category_by_id(db, category_id)
+    households.require_row(db, current_user['user_id'], category, "manage", "Category")
     in_use = db.query(models.Expense.expense_id).filter(models.Expense.category_id == category_id).first() or \
         db.query(models.Budget.budget_id).filter(models.Budget.category_id == category_id).first() or \
         db.query(models.RecurringBill.bill_id).filter(models.RecurringBill.category_id == category_id).first()
@@ -219,17 +229,41 @@ def delete_category_endpoint(
     return category
 
 #  EXPENSES
-@app.post("/expenses", response_model=schemas.ExpenseResponse)
+
+def _expenses_out(db: Session, expenses):
+    """Personal expenses keep the exact ExpenseResponse shape they always had. Shared ones add
+    who added and last edited them (names of members, kept after they leave)."""
+    shared = [e for e in expenses if e.household_id]
+    names = households.user_names(db, [e.user_id for e in shared] + [e.edited_by_user_id for e in shared])
+    out = []
+    for e in expenses:
+        if e.household_id:
+            out.append(schemas.HouseholdExpenseResponse.model_validate(e).model_copy(
+                update={"added_by": names.get(e.user_id), "edited_by": names.get(e.edited_by_user_id)}))
+        else:
+            out.append(schemas.ExpenseResponse.model_validate(e))
+    return out
+
+
+def _expense_out(db: Session, e):
+    return _expenses_out(db, [e])[0]
+
+
+@app.post("/expenses", response_model=None)
 def create_expense_endpoint(
     expense: schemas.ExpenseCreate,
+    household_id: Optional[int] = Query(None, ge=1),
     db: Session = Depends(get_db),
     current_user: dict = Depends(auth.get_current_user)
 ):
-    if not crud.get_user_category(db, expense.category_id, current_user['user_id']):
+    who = households.resolve_view(db, current_user['user_id'], household_id, "edit")
+    # The category must belong to the same view (a household category for a shared expense)
+    if not crud.get_user_category(db, expense.category_id, who):
         raise HTTPException(status_code=404, detail="Category not found")
-    return crud.create_expense(db, current_user['user_id'], expense.category_id, expense.amount, expense.description, expense_date=expense.created_at)
+    e = crud.create_expense(db, who, expense.category_id, expense.amount, expense.description, expense_date=expense.created_at)
+    return _expense_out(db, e)
 
-@app.put("/expenses/{expense_id}", response_model=schemas.ExpenseResponse)
+@app.put("/expenses/{expense_id}", response_model=None)
 def update_expense_endpoint(
     expense_id: int,
     expense_update: schemas.ExpenseCreate,
@@ -237,10 +271,10 @@ def update_expense_endpoint(
     current_user: dict = Depends(auth.get_current_user)
 ):
     expense = crud.get_expense_by_id(db, expense_id)
-    # Another user's expense looks exactly like a missing one, so ids can't be probed
-    if not expense or expense.user_id != current_user['user_id']:
-        raise HTTPException(status_code=404, detail="Expense not found")
-    if not crud.get_user_category(db, expense_update.category_id, current_user['user_id']):
+    # Authorized from the expense's own household_id: another user's expense, or a household
+    # the user isn't (or is no longer) in, looks exactly like a missing one (404)
+    who = households.require_row(db, current_user['user_id'], expense, "edit", "Expense")
+    if not crud.get_user_category(db, expense_update.category_id, who):
         raise HTTPException(status_code=404, detail="Category not found")
     updated_expense = crud.update_expense(
         db,
@@ -253,19 +287,21 @@ def update_expense_endpoint(
     )
     if not updated_expense:
         raise HTTPException(status_code=404, detail="Expense not found")
-    return updated_expense
+    updated_expense.edited_by_user_id = current_user['user_id']
+    db.commit()
+    db.refresh(updated_expense)
+    return _expense_out(db, updated_expense)
 
-@app.delete("/expenses/{expense_id}", response_model=schemas.ExpenseResponse)
+@app.delete("/expenses/{expense_id}", response_model=None)
 def delete_expense_endpoint(
     expense_id: int,
     db: Session = Depends(get_db),
     current_user: dict = Depends(auth.get_current_user)
 ):
     expense = crud.get_expense_by_id(db, expense_id)
-    # Another user's expense looks exactly like a missing one, so ids can't be probed
-    if not expense or expense.user_id != current_user['user_id']:
-        raise HTTPException(status_code=404, detail="Expense not found")
-    return crud.soft_delete_expense(db, expense_id)
+    # Owners delete any shared expense, editors only their own, viewers none
+    households.require_row(db, current_user['user_id'], expense, "delete_expense", "Expense")
+    return _expense_out(db, crud.soft_delete_expense(db, expense_id))
 
 # CSV IMPORT
 # The file is sent as the raw request body (text/csv), read into memory with a hard size cap,
@@ -308,7 +344,7 @@ def _existing_expense_keys(db: Session, user_id: int, dates) -> set:
         return set()
     lo, hi = min(dates), max(dates)
     q = db.query(models.Expense.expense_date, models.Expense.amount, models.Expense.description).filter(
-        models.Expense.user_id == user_id,
+        owns(models.Expense, user_id),  # personal expenses only; imports are personal
         models.Expense.deleted_at.is_(None),
         models.Expense.expense_date >= datetime.combine(lo, time.min),
         models.Expense.expense_date < datetime.combine(hi + timedelta(days=1), time.min),
@@ -555,6 +591,138 @@ def set_savings_settings(body: schemas.SavingsSettings, db: Session = Depends(ge
     return {"monthly_savings": user.monthly_savings}
 
 
+# HOUSEHOLDS (shared budgets)
+# Every endpoint takes the acting user from the token. Membership and role are looked up in the
+# database on each request (households.py): not a member -> 404, role too low -> 403.
+
+FRONTEND_URL = os.getenv("FRONTEND_URL", "http://localhost:5173")
+
+
+def _active_user(db: Session, current_user: dict) -> models.User:
+    user = crud.get_user_by_id(db, current_user["user_id"])
+    if not user:
+        raise HTTPException(status_code=404, detail="User not found")
+    return user
+
+
+def _household_out(db: Session, h: models.Household, role: str, detail: bool = False) -> dict:
+    members = households.active_members(db, h.household_id)
+    out = {"household_id": h.household_id, "name": h.name, "role": role, "member_count": len(members)}
+    if detail:
+        names = households.user_names(db, [m.user_id for m in members])
+        out["members"] = [{"user_id": m.user_id, "name": names.get(m.user_id, ""), "role": m.role,
+                           "joined_at": m.joined_at} for m in members]
+    return out
+
+
+@app.get("/households", response_model=List[schemas.HouseholdResponse])
+def list_households(db: Session = Depends(get_db), current_user: dict = Depends(auth.get_current_user)):
+    return [_household_out(db, h, role) for h, role in households.user_households(db, current_user["user_id"])]
+
+
+@app.post("/households", response_model=schemas.HouseholdDetailResponse, status_code=201)
+def create_household(body: schemas.HouseholdCreate, db: Session = Depends(get_db),
+                     current_user: dict = Depends(auth.get_current_user)):
+    h = households.create_household(db, _active_user(db, current_user), body.name)
+    return _household_out(db, h, "owner", detail=True)
+
+
+# Declared before /households/{household_id} so "join" is never read as an id
+@app.post("/households/join", response_model=schemas.HouseholdResponse)
+@limiter.limit("10/minute")
+def join_household(request: Request, body: schemas.JoinRequest, db: Session = Depends(get_db),
+                   current_user: dict = Depends(auth.get_current_user)):
+    """Use an invite code. The code only ever travels in this POST body: it is never accepted
+    from the URL, and neither the query string nor the body of this route is logged."""
+    if request.url.query:
+        raise HTTPException(status_code=400, detail="Send the invite code in the request body, not the URL")
+    m = households.join(db, _active_user(db, current_user), body.code)
+    return _household_out(db, db.get(models.Household, m.household_id), m.role)
+
+
+@app.get("/households/{household_id}", response_model=schemas.HouseholdDetailResponse)
+def get_household(household_id: int, db: Session = Depends(get_db),
+                  current_user: dict = Depends(auth.get_current_user)):
+    v = households.require(db, current_user["user_id"], household_id, "view")
+    return _household_out(db, db.get(models.Household, household_id), v.role, detail=True)
+
+
+@app.put("/households/{household_id}", response_model=schemas.HouseholdDetailResponse)
+def rename_household(household_id: int, body: schemas.HouseholdUpdate, db: Session = Depends(get_db),
+                     current_user: dict = Depends(auth.get_current_user)):
+    v = households.require(db, current_user["user_id"], household_id, "manage")
+    h = db.get(models.Household, household_id)
+    h.name = body.name
+    db.commit()
+    return _household_out(db, h, v.role, detail=True)
+
+
+@app.delete("/households/{household_id}", status_code=204)
+def delete_household(household_id: int, db: Session = Depends(get_db),
+                     current_user: dict = Depends(auth.get_current_user)):
+    households.delete_household(db, households.require(db, current_user["user_id"], household_id, "manage"))
+
+
+@app.get("/households/{household_id}/members", response_model=List[schemas.MemberResponse])
+def list_members(household_id: int, db: Session = Depends(get_db),
+                 current_user: dict = Depends(auth.get_current_user)):
+    households.require(db, current_user["user_id"], household_id, "view")
+    return _household_out(db, db.get(models.Household, household_id), "viewer", detail=True)["members"]
+
+
+@app.put("/households/{household_id}/members/{user_id}", response_model=schemas.MemberResponse)
+def change_member_role(household_id: int, user_id: int, body: schemas.RoleUpdate, db: Session = Depends(get_db),
+                       current_user: dict = Depends(auth.get_current_user)):
+    v = households.require(db, current_user["user_id"], household_id, "manage")
+    m = households.set_role(db, v, user_id, body.role)
+    return {"user_id": m.user_id, "name": households.user_names(db, [m.user_id]).get(m.user_id, ""),
+            "role": m.role, "joined_at": m.joined_at}
+
+
+@app.delete("/households/{household_id}/members/{user_id}", status_code=204)
+def remove_member(household_id: int, user_id: int, db: Session = Depends(get_db),
+                  current_user: dict = Depends(auth.get_current_user)):
+    v = households.require(db, current_user["user_id"], household_id, "manage")
+    households.remove_member(db, v, user_id)
+
+
+@app.post("/households/{household_id}/leave", status_code=204)
+def leave_household(household_id: int, db: Session = Depends(get_db),
+                    current_user: dict = Depends(auth.get_current_user)):
+    households.leave(db, households.require(db, current_user["user_id"], household_id, "view"))
+
+
+@app.post("/households/{household_id}/transfer", response_model=schemas.HouseholdDetailResponse)
+def transfer_household(household_id: int, body: schemas.OwnershipTransfer, db: Session = Depends(get_db),
+                       current_user: dict = Depends(auth.get_current_user)):
+    v = households.require(db, current_user["user_id"], household_id, "manage")
+    households.transfer_ownership(db, v, body.user_id)
+    return _household_out(db, db.get(models.Household, household_id), "editor", detail=True)
+
+
+@app.post("/households/{household_id}/invites", response_model=schemas.InviteCreated, status_code=201)
+def create_invite(household_id: int, body: schemas.InviteCreate, db: Session = Depends(get_db),
+                  current_user: dict = Depends(auth.get_current_user)):
+    v = households.require(db, current_user["user_id"], household_id, "manage")
+    inv, code = households.create_invite(db, v, body.role)
+    return {"invite_id": inv.invite_id, "role": inv.role, "created_at": inv.created_at,
+            "expires_at": inv.expires_at, "code": code, "link": f"{FRONTEND_URL}/?join={code}"}
+
+
+@app.get("/households/{household_id}/invites", response_model=List[schemas.InviteResponse])
+def list_invites(household_id: int, db: Session = Depends(get_db),
+                 current_user: dict = Depends(auth.get_current_user)):
+    households.require(db, current_user["user_id"], household_id, "manage")
+    return [{"invite_id": i.invite_id, "role": i.role, "created_at": i.created_at, "expires_at": i.expires_at}
+            for i in households.open_invites(db, household_id)]
+
+
+@app.delete("/households/{household_id}/invites/{invite_id}", status_code=204)
+def revoke_invite(household_id: int, invite_id: int, db: Session = Depends(get_db),
+                  current_user: dict = Depends(auth.get_current_user)):
+    households.revoke_invite(db, households.require(db, current_user["user_id"], household_id, "manage"), invite_id)
+
+
 # RECURRING BILLS
 # Every query goes through bills.user_bills / bills.get_user_bill, which filter by the logged-in
 # user; another user's bill id behaves exactly like one that doesn't exist (404).
@@ -670,6 +838,7 @@ def pay_bill(bill_id: int, pay: schemas.BillPay = None, db: Session = Depends(ge
 @app.post("/budgets", response_model=schemas.BudgetResponse)
 def create_budget(
     budget: schemas.BudgetCreate,
+    household_id: Optional[int] = Query(None, ge=1),
     db: Session = Depends(get_db),
     current_user: dict = Depends(auth.get_current_user)  # Use auth.get_current_user
 ):
@@ -678,14 +847,15 @@ def create_budget(
     if not user or user.deleted_at:
         raise HTTPException(status_code=404, detail="User not found")
     
+    who = households.resolve_view(db, user.user_id, household_id, "manage")
     if budget.category_id is not None:
-        category = crud.get_user_category(db, budget.category_id, user.user_id)
+        category = crud.get_user_category(db, budget.category_id, who)
         if not category:
             raise HTTPException(status_code=404, detail="Category not found")
-    
+
     db_budget = crud.create_budget(
         db=db,
-        user_id=user.user_id,
+        user_id=who,
         amount=budget.amount,
         category_id=budget.category_id,
         period=budget.period,
@@ -707,6 +877,7 @@ def create_budget(
 @app.get("/budgets", response_model=List[schemas.BudgetResponse])
 def get_budgets(
     active_only: bool = True,
+    household_id: Optional[int] = Query(None, ge=1),
     db: Session = Depends(get_db),
     current_user: dict = Depends(auth.get_current_user)
 ):
@@ -715,7 +886,7 @@ def get_budgets(
     if not user or user.deleted_at:
         raise HTTPException(status_code=404, detail="User not found")
     
-    budgets = crud.get_user_budgets(db, user.user_id, active_only=active_only)
+    budgets = crud.get_user_budgets(db, households.resolve_view(db, user.user_id, household_id), active_only=active_only)
     
     responses = []
     for budget in budgets:
@@ -732,6 +903,7 @@ def get_budgets(
 
 @app.get("/budgets/status", response_model=List[schemas.BudgetStatus])
 def get_budget_statuses(
+    household_id: Optional[int] = Query(None, ge=1),
     db: Session = Depends(get_db),
     current_user: dict = Depends(auth.get_current_user)
 ):
@@ -740,11 +912,12 @@ def get_budget_statuses(
     if not user or user.deleted_at:
         raise HTTPException(status_code=404, detail="User not found")
     
-    return crud.get_all_budget_statuses(db, user.user_id)
+    return crud.get_all_budget_statuses(db, households.resolve_view(db, user.user_id, household_id))
 
 
 @app.get("/budgets/alerts")
 def get_budget_alerts(
+    household_id: Optional[int] = Query(None, ge=1),
     db: Session = Depends(get_db),
     current_user: dict = Depends(auth.get_current_user)
 ):
@@ -752,7 +925,8 @@ def get_budget_alerts(
     user = crud.get_user_by_id(db, current_user['user_id'])
     if not user or user.deleted_at:
         raise HTTPException(status_code=404, detail="User not found")
-    return budget_alerts.dashboard_alerts(budget_alerts.summarize_budgets(crud.get_all_budget_statuses(db, user.user_id)))
+    who = households.resolve_view(db, user.user_id, household_id)
+    return budget_alerts.dashboard_alerts(budget_alerts.summarize_budgets(crud.get_all_budget_statuses(db, who)))
 
 
 @app.get("/budgets/{budget_id}", response_model=schemas.BudgetResponse)
@@ -763,10 +937,9 @@ def get_budget(
 ):
     """Get specific budget"""
     budget = crud.get_budget_by_id(db, budget_id)
-    # Another user's budget looks exactly like a missing one, so ids can't be probed
-    if not budget or budget.user_id != current_user['user_id']:
-        raise HTTPException(status_code=404, detail="Budget not found")
-    
+    # Authorized from the budget's own household_id; anything else looks missing (404)
+    households.require_row(db, current_user['user_id'], budget, "view", "Budget")
+
     response = schemas.BudgetResponse.model_validate(budget)
     if budget.category_id:
         category = crud.get_category_by_id(db, budget.category_id)
@@ -786,10 +959,9 @@ def update_budget(
 ):
     """Update existing budget"""
     budget = crud.get_budget_by_id(db, budget_id)
-    # Another user's budget looks exactly like a missing one, so ids can't be probed
-    if not budget or budget.user_id != current_user['user_id']:
-        raise HTTPException(status_code=404, detail="Budget not found")
-    
+    # Household budgets are managed by the owner only
+    households.require_row(db, current_user['user_id'], budget, "manage", "Budget")
+
     updated = crud.update_budget(
         db=db,
         budget_id=budget_id,
@@ -818,10 +990,7 @@ def delete_budget(
 ):
     """Delete budget"""
     budget = crud.get_budget_by_id(db, budget_id)
-    # Another user's budget looks exactly like a missing one, so ids can't be probed
-    if not budget or budget.user_id != current_user['user_id']:
-        raise HTTPException(status_code=404, detail="Budget not found")
-    
+    households.require_row(db, current_user['user_id'], budget, "manage", "Budget")
     crud.soft_delete_budget(db, budget_id)
     return {"message": "Budget deleted successfully"}
 
@@ -838,8 +1007,13 @@ def ai_query(
     if user is None or user.deleted_at:
         raise HTTPException(status_code=404, detail="User not found or inactive")
 
+    # The view is checked against the token's user; a household they're not in is a 404
+    who = households.resolve_view(db, current_user['user_id'], ai_request.household_id)
     parsed_intent = parse_intent(ai_request.query)
-    result = process_ai_query(parsed_intent=parsed_intent, db=db, user_id=current_user['user_id'])
+    if parsed_intent.intent == IntentType.create_expense and getattr(who, "role", None) == "viewer":
+        return AIResponse(response="Viewers can't add shared expenses. Ask the household owner to make you an editor.",
+                          execution_status="failed")
+    result = process_ai_query(parsed_intent=parsed_intent, db=db, user_id=who)
 
     # Expense logging needs the structured confirm flow; everything else gets a Claude-written reply.
     # The rule-based result is kept for chart data and as the fallback if the LLM is unavailable.
@@ -855,7 +1029,7 @@ def ai_query(
         facts_only = parsed_intent.intent in (IntentType.compare_months, IntentType.goal_status)
         reply = generate_llm_reply(
             query=ai_request.query,
-            financial_context=None if facts_only else build_financial_context(db, current_user['user_id']),
+            financial_context=None if facts_only else build_financial_context(db, who),
             history=ai_request.context,
             computed={"response": result.response, "data": result.data},
             facts_only=facts_only,
@@ -931,13 +1105,15 @@ def get_chat_history(user_id: int, db: Session = Depends(get_db), current_user: 
 # Get all categories
 @app.get("/categories", response_model=List[schemas.CategoryResponse])
 def get_all_categories(
+    household_id: Optional[int] = Query(None, ge=1),
     db: Session = Depends(get_db),
     current_user: dict = Depends(auth.get_current_user)
 ):
-    return crud.get_user_categories(db, current_user['user_id'])
+    return crud.get_user_categories(db, households.resolve_view(db, current_user['user_id'], household_id))
 
-@app.get("/expenses", response_model=List[schemas.ExpenseResponse])
+@app.get("/expenses", response_model=None)
 def get_user_expenses(
+    household_id: Optional[int] = Query(None, ge=1),
     db: Session = Depends(get_db),
     current_user: dict = Depends(auth.get_current_user)
 ):
@@ -946,17 +1122,19 @@ def get_user_expenses(
     if not user or user.deleted_at:
         raise HTTPException(status_code=404, detail="User not found")
     
+    who = households.resolve_view(db, current_user['user_id'], household_id)
     expenses = db.query(models.Expense)\
-        .filter(models.Expense.user_id == current_user['user_id'])\
+        .filter(owns(models.Expense, who))\
         .filter(models.Expense.deleted_at == None)\
         .order_by(models.Expense.expense_date.desc())\
         .all()
-    
-    return expenses
+
+    return _expenses_out(db, expenses)
 
 @app.get("/expenses/trend")
 def get_expense_trend(
     months: int = Query(6, ge=1, le=24),
+    household_id: Optional[int] = Query(None, ge=1),
     db: Session = Depends(get_db),
     current_user: dict = Depends(auth.get_current_user)
 ):
@@ -965,6 +1143,7 @@ def get_expense_trend(
     if not user or user.deleted_at:
         raise HTTPException(status_code=404, detail="User not found")
 
+    who = households.resolve_view(db, current_user['user_id'], household_id)
     result = []
     current = datetime.now().replace(day=1, hour=0, minute=0, second=0, microsecond=0)
 
@@ -972,7 +1151,7 @@ def get_expense_trend(
         m, y = current.month, current.year
         start, end = crud.month_bounds(y, m)
         total = db.query(func.sum(models.Expense.amount)).filter(
-            models.Expense.user_id == current_user['user_id'],
+            owns(models.Expense, who),
             models.Expense.deleted_at == None,
             models.Expense.expense_date >= start,
             models.Expense.expense_date < end
@@ -995,6 +1174,7 @@ def get_expense_trend(
 def get_expense_summary(
     month: int = Query(..., ge=1, le=12),
     year: int = Query(..., ge=2000, le=2100),
+    household_id: Optional[int] = Query(None, ge=1),
     db: Session = Depends(get_db),
     current_user: dict = Depends(auth.get_current_user)
 ):
@@ -1003,7 +1183,8 @@ def get_expense_summary(
     if not user or user.deleted_at:
         raise HTTPException(status_code=404, detail="User not found")
 
-    summary = crud.get_monthly_expense_summary(db, current_user['user_id'], month, year)
+    who = households.resolve_view(db, current_user['user_id'], household_id)
+    summary = crud.get_monthly_expense_summary(db, who, month, year)
     return schemas.ExpenseSummaryResponse(
         user_id=current_user['user_id'], 
         month=month, 

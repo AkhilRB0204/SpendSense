@@ -8,6 +8,7 @@ from statistics import mean, stdev
 from collections import defaultdict
 
 from database import models
+from scope import owns, as_view, personal_user, row_view
 from .schemas import (
     AIResponse,
     IntentType,
@@ -79,7 +80,7 @@ def process_ai_query(parsed_intent: ParsedIntent, db: Session, user_id: int) -> 
             category_id = None
             if parsed_intent.category:
                 category = db.query(models.Category).filter(
-                    models.Category.user_id == user_id,
+                    owns(models.Category, user_id),
                     models.Category.name.ilike(f"%{parsed_intent.category}%")
                 ).first()
                 if category:
@@ -119,7 +120,7 @@ def get_monthly_expense_summary(db: Session, user_id: int, month: int, year: int
     return (
         db.query(func.sum(models.Expense.amount))
         .filter(
-            models.Expense.user_id == user_id,
+            owns(models.Expense, user_id),
             models.Expense.deleted_at.is_(None),
             models.Expense.expense_date >= start,
             models.Expense.expense_date < end
@@ -131,7 +132,7 @@ def get_monthly_expense_summary(db: Session, user_id: int, month: int, year: int
 def monthly_total(parsed_intent: ParsedIntent, db: Session, user_id: int) -> AIResponse:
     """Calculate the total spending for a given month and year."""
     query = db.query(func.sum(models.Expense.amount)).filter(
-        models.Expense.user_id == user_id,
+        owns(models.Expense, user_id),
         models.Expense.deleted_at.is_(None)
     )
     
@@ -173,7 +174,7 @@ def category_breakdown(parsed_intent: ParsedIntent, db: Session, user_id: int) -
     """Provide a breakdown of spending by category for a given month and year."""
     query = db.query(models.Category.name, func.sum(models.Expense.amount))\
         .join(models.Expense, models.Expense.category_id == models.Category.category_id)\
-        .filter(models.Expense.user_id == user_id)\
+        .filter(owns(models.Expense, user_id))\
         .filter(models.Expense.deleted_at.is_(None))
 
     query = _filter_by_time(query, parsed_intent.time)
@@ -207,7 +208,7 @@ def highest_spend_category(parsed_intent: ParsedIntent, db: Session, user_id: in
         models.Category.name,
         func.sum(models.Expense.amount).label("total_amount")
     ).join(models.Expense, models.Expense.category_id == models.Category.category_id)\
-     .filter(models.Expense.user_id == user_id, models.Expense.deleted_at.is_(None))
+     .filter(owns(models.Expense, user_id), models.Expense.deleted_at.is_(None))
 
     query = _filter_by_time(query, parsed_intent.time)
 
@@ -231,7 +232,7 @@ def highest_spend_category(parsed_intent: ParsedIntent, db: Session, user_id: in
 def highest_expense(parsed_intent: ParsedIntent, db: Session, user_id: int) -> AIResponse:
     """Identify the single highest expense for a given month and year."""
     query = db.query(models.Expense).filter(
-        models.Expense.user_id == user_id,
+        owns(models.Expense, user_id),
         models.Expense.deleted_at.is_(None)
     )
 
@@ -267,7 +268,7 @@ def _category_totals(db: Session, user_id: int, month: int, year: int) -> Dict[s
     start, end = db_crud.month_bounds(year, month)
     rows = db.query(models.Category.name, func.sum(models.Expense.amount))\
         .join(models.Expense, models.Expense.category_id == models.Category.category_id)\
-        .filter(models.Expense.user_id == user_id, models.Expense.deleted_at.is_(None),
+        .filter(owns(models.Expense, user_id), models.Expense.deleted_at.is_(None),
                 models.Expense.expense_date >= start, models.Expense.expense_date < end)\
         .group_by(models.Category.name).all()
     return {name: total or Decimal("0") for name, total in rows}
@@ -279,7 +280,7 @@ def _month_total(db: Session, user_id: int, month: int, year: int, category: Opt
     start, end = db_crud.month_bounds(year, month)
     return db.query(func.sum(models.Expense.amount))\
         .join(models.Category, models.Expense.category_id == models.Category.category_id)\
-        .filter(models.Expense.user_id == user_id, models.Expense.deleted_at.is_(None),
+        .filter(owns(models.Expense, user_id), models.Expense.deleted_at.is_(None),
                 models.Expense.expense_date >= start, models.Expense.expense_date < end,
                 func.lower(models.Category.name) == category.lower()).scalar() or Decimal("0")
 
@@ -295,7 +296,7 @@ def resolve_category(db: Session, user_id: int, raw_query: str, parsed: Optional
     Returns (category name as the user spelled it, None), or (None, the unmatched word) when the
     user named a category they don't have, or (None, None) when no category was asked about."""
     query = (raw_query or "").lower()
-    names = [n for (n,) in db.query(models.Category.name).filter(models.Category.user_id == user_id).all()]
+    names = [n for (n,) in db.query(models.Category.name).filter(owns(models.Category, user_id)).all()]
     for name in sorted(names, key=len, reverse=True):   # "Fast Food" before "Food"
         if re.search(rf"(?<!\w){re.escape(name.lower())}(?!\w)", query):
             return name, None
@@ -316,7 +317,7 @@ def _largest_increases(db: Session, user_id: int, month1: int, year1: int, month
     change = (after - before).label("change")
     rows = db.query(models.Category.name, change, before.label("before"), after.label("after"))\
         .join(models.Expense, models.Expense.category_id == models.Category.category_id)\
-        .filter(models.Expense.user_id == user_id, models.Expense.deleted_at.is_(None),
+        .filter(owns(models.Expense, user_id), models.Expense.deleted_at.is_(None),
                 or_(and_(d >= s1, d < e1), and_(d >= s2, d < e2)))\
         .group_by(models.Category.name).having(change > 0)\
         .order_by(change.desc(), models.Category.name).limit(limit).all()
@@ -373,7 +374,7 @@ def compare_months(parsed_intent: ParsedIntent, db: Session, user_id: int) -> AI
 
     category, unknown = resolve_category(db, user_id, parsed_intent.raw_query, parsed_intent.category)
     if unknown:
-        names = sorted(n for (n,) in db.query(models.Category.name).filter(models.Category.user_id == user_id))
+        names = sorted(n for (n,) in db.query(models.Category.name).filter(owns(models.Category, user_id)))
         listing = f" Your categories are: {', '.join(names)}." if names else " You haven't created any categories yet."
         return AIResponse(
             response=f"You don't have a category called \"{unknown}\".{listing}",
@@ -417,7 +418,7 @@ def spending_trend(parsed_intent: ParsedIntent, db: Session, user_id: int) -> AI
         func.extract('month', models.Expense.expense_date).label('month'),
         func.sum(models.Expense.amount).label('total_amount')
     ).filter(
-        models.Expense.user_id == user_id,
+        owns(models.Expense, user_id),
         models.Expense.deleted_at.is_(None),
         models.Expense.expense_date >= start_date,
         models.Expense.expense_date < next_month
@@ -481,7 +482,7 @@ def scheduled_bills(db: Session, user_id: int, months: int, today=None) -> Dict[
     today = today or bills_mod.utc_today()
     this_start, next_start = _month_start(today), _month_start(today, 1)
     spent = db.query(func.sum(models.Expense.amount)).filter(
-        models.Expense.user_id == user_id,
+        owns(models.Expense, user_id),
         models.Expense.deleted_at.is_(None),
         models.Expense.expense_date >= datetime.combine(this_start, datetime.min.time()),
         models.Expense.expense_date < datetime.combine(next_start, datetime.min.time()),
@@ -514,7 +515,7 @@ def forecast_spending(parsed_intent: ParsedIntent, db: Session, user_id: int) ->
         func.extract('month', models.Expense.expense_date).label('month'),
         func.sum(models.Expense.amount).label('total_amount')
     ).filter(
-        models.Expense.user_id == user_id,
+        owns(models.Expense, user_id),
         models.Expense.deleted_at.is_(None),
         models.Expense.expense_date >= start_date,
         models.Expense.expense_date < end_date
@@ -612,7 +613,7 @@ def detect_anomalies(parsed_intent: ParsedIntent, db: Session, user_id: int) -> 
     start_date = end_date - timedelta(days=180)
     
     expenses = db.query(models.Expense).filter(
-        models.Expense.user_id == user_id,
+        owns(models.Expense, user_id),
         models.Expense.deleted_at.is_(None),
         models.Expense.expense_date >= start_date
     ).all()
@@ -724,7 +725,7 @@ def budget_suggestions(parsed_intent: ParsedIntent, db: Session, user_id: int) -
         models.Expense,
         models.Expense.category_id == models.Category.category_id
     ).filter(
-        models.Expense.user_id == user_id,
+        owns(models.Expense, user_id),
         models.Expense.deleted_at.is_(None),
         models.Expense.expense_date >= start_date
     ).group_by(
@@ -918,13 +919,13 @@ def generate_personalized_advice(db: Session, user_id: int) -> AIResponse:
     start_date = end_date - timedelta(days=90)
     
     total_spending = db.query(func.sum(models.Expense.amount)).filter(
-        models.Expense.user_id == user_id,
+        owns(models.Expense, user_id),
         models.Expense.deleted_at.is_(None),
         models.Expense.expense_date >= start_date
     ).scalar() or 0.0
     
     expense_count = db.query(func.count(models.Expense.expense_id)).filter(
-        models.Expense.user_id == user_id,
+        owns(models.Expense, user_id),
         models.Expense.deleted_at.is_(None),
         models.Expense.expense_date >= start_date
     ).scalar() or 0
@@ -1008,7 +1009,7 @@ def suggest_budget_from_history(db: Session, user_id: int, category_id: Optional
     start_date = end_date - timedelta(days=90)
     
     query = db.query(func.sum(models.Expense.amount)).filter(
-        models.Expense.user_id == user_id,
+        owns(models.Expense, user_id),
         models.Expense.deleted_at.is_(None),
         models.Expense.expense_date >= start_date,
         models.Expense.expense_date < end_date
@@ -1105,6 +1106,9 @@ def budget_suggestions_with_limits(parsed_intent: ParsedIntent, db: Session, use
 def goal_status(db: Session, user_id: int) -> AIResponse:
     """Savings-goal progress and forecasts, from goals.py (SQL sums + deterministic forecast).
     The "estimates, not financial advice" label is added by the endpoint, not here."""
+    if personal_user(user_id) is None:   # savings goals are personal
+        return AIResponse(response="Savings goals are personal. Switch to your Personal view to see them.",
+                          data={"goals": [], "count": 0, "personal_only": True}, execution_status="success")
     summary = goals_mod.summary(db, user_id)
     if not summary["count"]:
         return AIResponse(response="You haven't set any savings goals yet. Add one on the Goals page.",

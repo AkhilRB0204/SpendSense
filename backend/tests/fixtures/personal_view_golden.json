@@ -1,0 +1,780 @@
+{
+ "alerts": {
+  "alerts": [
+   {
+    "budget_id": "<budget_id#2>",
+    "level": "over",
+    "message": "Over budget - Entertainment: $180.00 spent (budget: $150.00, over by $30.00)"
+   },
+   {
+    "budget_id": "<budget_id#3>",
+    "level": "over",
+    "message": "Over budget - Shopping: $1299.00 spent (budget: $500.00, over by $799.00)"
+   }
+  ],
+  "overall": {
+   "budget_id": "<budget_id#4>",
+   "level": "warning",
+   "message": "Overall: 91% used, $317.20 left"
+  }
+ },
+ "assistant": {
+  "Am I on track for my goals?": {
+   "confidence": null,
+   "data": {
+    "count": 0,
+    "goals": []
+   },
+   "execution_status": "success",
+   "next_action": null,
+   "response": "You haven't set any savings goals yet. Add one on the Goals page.",
+   "suggestions": null
+  },
+  "Am I over budget?": {
+   "confidence": null,
+   "data": {
+    "approaching_limit": [],
+    "going_over_with_bills": [],
+    "on_track": [
+     {
+      "budget_id": "<budget_id#1>",
+      "category": "Food",
+      "percentage": 71.83,
+      "remaining": 84.5
+     }
+    ],
+    "over_budget": [
+     {
+      "budget": 150.0,
+      "budget_id": "<budget_id#2>",
+      "category": "Entertainment",
+      "over_by": 30.0,
+      "spent": 180.0
+     },
+     {
+      "budget": 500.0,
+      "budget_id": "<budget_id#3>",
+      "category": "Shopping",
+      "over_by": 799.0,
+      "spent": 1299.0
+     }
+    ],
+    "overall": {
+     "budget": 3500.0,
+     "is_over_budget": false,
+     "percentage": 90.94,
+     "remaining": 317.2,
+     "spent": 3182.8
+    },
+    "total_budgets": 4
+   },
+   "execution_status": "success",
+   "next_action": null,
+   "response": " Budget Alert: You're over budget in 2 categories!\n- Entertainment: $180.00 spent (budget: $150.00, over by $30.00)\n- Shopping: $1299.00 spent (budget: $500.00, over by $799.00)\nOverall: 91% used, $317.20 left",
+   "suggestions": null
+  },
+  "Any unusual spending?": {
+   "confidence": null,
+   "data": {
+    "anomalies": []
+   },
+   "execution_status": "success",
+   "next_action": null,
+   "response": "No unusual spending patterns detected. Your expenses look consistent!",
+   "suggestions": null
+  },
+  "Compare last month vs this month": {
+   "confidence": null,
+   "data": {
+    "category": null,
+    "month1_label": "May 2026",
+    "month1_total": 1674.94,
+    "month2_label": "June 2026",
+    "month2_total": 3182.8
+   },
+   "execution_status": "success",
+   "next_action": null,
+   "response": "You spent $1674.94 in May 2026 and $3182.80 in June 2026, up $1507.86 (90%).",
+   "suggestions": null
+  },
+  "Forecast my spending": {
+   "confidence": null,
+   "data": {
+    "average_monthly": 1979.81,
+    "confidence_score": 77.1,
+    "forecast_periods": 3,
+    "forecasts": [
+     2711.44,
+     3189.64,
+     3594.26
+    ],
+    "historical_spending": [
+     1506.4,
+     1555.1,
+     1674.94,
+     3182.8
+    ],
+    "monthly_trend": 631.21,
+    "scheduled_bills_by_month": [
+     0.0,
+     0.0,
+     0.0
+    ],
+    "this_month_bills_due": 0.0,
+    "this_month_minimum": 3182.8,
+    "this_month_spent": 3182.8,
+    "trend_direction": "increasing"
+   },
+   "execution_status": "success",
+   "next_action": null,
+   "response": "Based on 4 months of data, your spending is increasing. Forecasted monthly spending: $2711.44, $3189.64, $3594.26. Confidence: 77%.",
+   "suggestions": null
+  },
+  "Give me budget suggestions": {
+   "confidence": null,
+   "data": {
+    "annual_potential_savings": 869.5,
+    "suggestions": [
+     {
+      "advice": [
+       "Spending up 77% recently",
+       "Spending is inconsistent - consider setting a monthly limit",
+       "Currently $56/month above your average"
+      ],
+      "category": "Food",
+      "current_monthly_avg": 200.22,
+      "historical_avg": 144.49,
+      "potential_monthly_savings": 72.46,
+      "priority": "high",
+      "suggested_budget": 158.94,
+      "trend": "increasing"
+     }
+    ],
+    "total_potential_savings": 72.46
+   },
+   "execution_status": "success",
+   "next_action": null,
+   "response": "Found 1 areas for improvement. Potential savings: $72.46/month ($869.50/year). Priority focus: Food category.",
+   "suggestions": null
+  },
+  "Give me some advice": {
+   "confidence": null,
+   "data": {
+    "advice": [
+     "Your average monthly spending is $2145.61",
+     "Average transaction: $459.77",
+     "Track expenses consistently for better insights",
+     "Set category-specific budgets to control spending",
+     "Review your subscriptions monthly for potential savings"
+    ],
+    "monthly_average": 2145.61,
+    "total_expenses": 14
+   },
+   "execution_status": "success",
+   "next_action": null,
+   "response": "Here are some personalized tips based on your spending: Your average monthly spending is $2145.61. Average transaction: $459.77. Track expenses consistently for better insights. Set category-specific budgets to control spending. Review your subscriptions monthly for potential savings",
+   "suggestions": null
+  },
+  "How much did I spend on food compared to last month, and where should I cut back?": {
+   "confidence": null,
+   "data": {
+    "category": "Food",
+    "cut_back": {
+     "budgets_over_or_near_limit": [
+      {
+       "budget": 150.0,
+       "category": "Entertainment",
+       "is_over_budget": true,
+       "spent": 180.0
+      },
+      {
+       "budget": 500.0,
+       "category": "Shopping",
+       "is_over_budget": true,
+       "spent": 1299.0
+      }
+     ],
+     "largest_increases": [
+      {
+       "after": 1299.0,
+       "before": 89.99,
+       "category": "Shopping",
+       "change": 1209.01
+      },
+      {
+       "after": 180.0,
+       "before": 0.0,
+       "category": "Entertainment",
+       "change": 180.0
+      },
+      {
+       "after": 88.3,
+       "before": 0.0,
+       "category": "Utilities",
+       "change": 88.3
+      }
+     ]
+    },
+    "month1_label": "May 2026",
+    "month1_total": 184.95,
+    "month2_label": "June 2026",
+    "month2_total": 215.5
+   },
+   "execution_status": "success",
+   "next_action": null,
+   "response": "You spent $184.95 on Food in May 2026 and $215.50 on Food in June 2026, up $30.55 (17%).\nWhere to cut back: Biggest increases: Shopping up $1209.01 ($89.99 to $1299.00); Entertainment up $180.00 ($0.00 to $180.00); Utilities up $88.30 ($0.00 to $88.30). Entertainment is over budget: $180.00 of $150.00. Shopping is over budget: $1299.00 of $500.00.",
+   "suggestions": null
+  },
+  "How much did I spend on food last month?": {
+   "confidence": null,
+   "data": {
+    "category": "food",
+    "total_spending": 184.95
+   },
+   "execution_status": "success",
+   "next_action": null,
+   "response": "You spent $184.95 on food in May 2026.",
+   "suggestions": null
+  },
+  "How much did I spend this month?": {
+   "confidence": null,
+   "data": {
+    "category": null,
+    "total_spending": 3182.8
+   },
+   "execution_status": "success",
+   "next_action": null,
+   "response": "You spent $3182.80 in June 2026.",
+   "suggestions": null
+  },
+  "Show my spending by category": {
+   "confidence": null,
+   "data": {
+    "by_category": {
+     "Entertainment": 204.0,
+     "Food": 577.95,
+     "Rent": 5600.0,
+     "Shopping": 1388.99,
+     "Transportation": 60.0,
+     "Utilities": 88.3
+    }
+   },
+   "execution_status": "success",
+   "next_action": null,
+   "response": "Your top categories: Rent $5600.00 (71%), Shopping $1388.99 (18%), Food $577.95 (7%).",
+   "suggestions": null
+  },
+  "Show my spending trend": {
+   "confidence": null,
+   "data": {
+    "trend": [
+     {
+      "label": "Jan 2026",
+      "month": 1,
+      "total_amount": 0.0,
+      "year": 2026
+     },
+     {
+      "label": "Feb 2026",
+      "month": 2,
+      "total_amount": 0.0,
+      "year": 2026
+     },
+     {
+      "label": "Mar 2026",
+      "month": 3,
+      "total_amount": 1506.4,
+      "year": 2026
+     },
+     {
+      "label": "Apr 2026",
+      "month": 4,
+      "total_amount": 1555.1,
+      "year": 2026
+     },
+     {
+      "label": "May 2026",
+      "month": 5,
+      "total_amount": 1674.94,
+      "year": 2026
+     },
+     {
+      "label": "Jun 2026",
+      "month": 6,
+      "total_amount": 3182.8,
+      "year": 2026
+     }
+    ]
+   },
+   "execution_status": "success",
+   "next_action": null,
+   "response": "Over the last 6 months you averaged $1319.87/month. Your highest month was Jun 2026 at $3182.80. Jun 2026 is at $3182.80 so far (up 90% from May 2026).",
+   "suggestions": null
+  },
+  "Suggest a budget for food": {
+   "confidence": null,
+   "data": {
+    "annual_potential_savings": 869.5,
+    "suggestions": [
+     {
+      "advice": [
+       "Spending up 77% recently",
+       "Spending is inconsistent - consider setting a monthly limit",
+       "Currently $56/month above your average"
+      ],
+      "category": "Food",
+      "current_monthly_avg": 200.22,
+      "historical_avg": 144.49,
+      "potential_monthly_savings": 72.46,
+      "priority": "high",
+      "suggested_budget": 158.94,
+      "trend": "increasing"
+     }
+    ],
+    "total_potential_savings": 72.46
+   },
+   "execution_status": "success",
+   "next_action": null,
+   "response": "Found 1 areas for improvement. Potential savings: $72.46/month ($869.50/year). Priority focus: Food category.",
+   "suggestions": null
+  },
+  "What was my biggest expense?": {
+   "confidence": null,
+   "data": {
+    "amount": 1400.0,
+    "date": "2026-03-11T12:00:00",
+    "description": "Rent",
+    "expense_id": "<expense_id#15>"
+   },
+   "execution_status": "success",
+   "next_action": null,
+   "response": "Your highest expense is $1400.00 for 'Rent'.",
+   "suggestions": null
+  },
+  "What's my highest spending category?": {
+   "confidence": null,
+   "data": {
+    "amount": 5600.0,
+    "category": "Rent"
+   },
+   "execution_status": "success",
+   "next_action": null,
+   "response": "Your highest spending category is 'Rent' with $5600.00.",
+   "suggestions": null
+  }
+ },
+ "budget_status": [
+  {
+   "budget_amount": 300.0,
+   "budget_id": "<budget_id#1>",
+   "category_id": "<category_id#2>",
+   "category_name": "Food",
+   "days_remaining": 15,
+   "is_over_budget": false,
+   "percentage_used": 71.83,
+   "period": "monthly",
+   "projected_amount": 215.5,
+   "projected_over_budget": false,
+   "remaining_amount": 84.5,
+   "should_alert": false,
+   "spent_amount": 215.5,
+   "upcoming_bills": 0.0
+  },
+  {
+   "budget_amount": 150.0,
+   "budget_id": "<budget_id#2>",
+   "category_id": "<category_id#1>",
+   "category_name": "Entertainment",
+   "days_remaining": 15,
+   "is_over_budget": true,
+   "percentage_used": 120.0,
+   "period": "monthly",
+   "projected_amount": 180.0,
+   "projected_over_budget": true,
+   "remaining_amount": -30.0,
+   "should_alert": true,
+   "spent_amount": 180.0,
+   "upcoming_bills": 0.0
+  },
+  {
+   "budget_amount": 500.0,
+   "budget_id": "<budget_id#3>",
+   "category_id": "<category_id#5>",
+   "category_name": "Shopping",
+   "days_remaining": 15,
+   "is_over_budget": true,
+   "percentage_used": 259.8,
+   "period": "monthly",
+   "projected_amount": 1299.0,
+   "projected_over_budget": true,
+   "remaining_amount": -799.0,
+   "should_alert": true,
+   "spent_amount": 1299.0,
+   "upcoming_bills": 0.0
+  },
+  {
+   "budget_amount": 3500.0,
+   "budget_id": "<budget_id#4>",
+   "category_id": null,
+   "category_name": "Overall Budget",
+   "days_remaining": 15,
+   "is_over_budget": false,
+   "percentage_used": 90.94,
+   "period": "monthly",
+   "projected_amount": 3182.8,
+   "projected_over_budget": false,
+   "remaining_amount": 317.2,
+   "should_alert": true,
+   "spent_amount": 3182.8,
+   "upcoming_bills": 0.0
+  }
+ ],
+ "budgets": [
+  {
+   "alert_threshold": 0.8,
+   "amount": 300.0,
+   "budget_id": "<budget_id#1>",
+   "category_id": "<category_id#2>",
+   "category_name": "Food",
+   "created_at": "2026-03-01T00:00:00",
+   "end_date": null,
+   "is_active": true,
+   "period": "monthly",
+   "start_date": "2026-03-01T00:00:00",
+   "updated_at": "2026-03-01T00:00:00",
+   "user_id": "<user_id#1>"
+  },
+  {
+   "alert_threshold": 0.8,
+   "amount": 150.0,
+   "budget_id": "<budget_id#2>",
+   "category_id": "<category_id#1>",
+   "category_name": "Entertainment",
+   "created_at": "2026-03-01T00:00:00",
+   "end_date": null,
+   "is_active": true,
+   "period": "monthly",
+   "start_date": "2026-03-01T00:00:00",
+   "updated_at": "2026-03-01T00:00:00",
+   "user_id": "<user_id#1>"
+  },
+  {
+   "alert_threshold": 0.8,
+   "amount": 500.0,
+   "budget_id": "<budget_id#3>",
+   "category_id": "<category_id#5>",
+   "category_name": "Shopping",
+   "created_at": "2026-03-01T00:00:00",
+   "end_date": null,
+   "is_active": true,
+   "period": "monthly",
+   "start_date": "2026-03-01T00:00:00",
+   "updated_at": "2026-03-01T00:00:00",
+   "user_id": "<user_id#1>"
+  },
+  {
+   "alert_threshold": 0.8,
+   "amount": 3500.0,
+   "budget_id": "<budget_id#4>",
+   "category_id": null,
+   "category_name": "Overall Budget",
+   "created_at": "2026-03-01T00:00:00",
+   "end_date": null,
+   "is_active": true,
+   "period": "monthly",
+   "start_date": "2026-03-01T00:00:00",
+   "updated_at": "2026-03-01T00:00:00",
+   "user_id": "<user_id#1>"
+  }
+ ],
+ "categories": [
+  {
+   "category_id": "<category_id#1>",
+   "name": "Entertainment"
+  },
+  {
+   "category_id": "<category_id#2>",
+   "name": "Food"
+  },
+  {
+   "category_id": "<category_id#3>",
+   "name": "Health"
+  },
+  {
+   "category_id": "<category_id#4>",
+   "name": "Rent"
+  },
+  {
+   "category_id": "<category_id#5>",
+   "name": "Shopping"
+  },
+  {
+   "category_id": "<category_id#6>",
+   "name": "Transportation"
+  },
+  {
+   "category_id": "<category_id#7>",
+   "name": "Utilities"
+  }
+ ],
+ "expenses": [
+  {
+   "amount": 88.3,
+   "category_id": "<category_id#7>",
+   "created_at": "2026-06-14T12:00:00",
+   "deleted_at": null,
+   "description": "Electric",
+   "expense_date": "2026-06-14T12:00:00",
+   "expense_id": "<expense_id#1>",
+   "updated_at": "2026-06-14T12:00:00",
+   "user_id": "<user_id#1>"
+  },
+  {
+   "amount": 1299.0,
+   "category_id": "<category_id#5>",
+   "created_at": "2026-06-12T12:00:00",
+   "deleted_at": null,
+   "description": "Laptop",
+   "expense_date": "2026-06-12T12:00:00",
+   "expense_id": "<expense_id#2>",
+   "updated_at": "2026-06-12T12:00:00",
+   "user_id": "<user_id#1>"
+  },
+  {
+   "amount": 75.5,
+   "category_id": "<category_id#2>",
+   "created_at": "2026-06-09T12:00:00",
+   "deleted_at": null,
+   "description": "Restaurant",
+   "expense_date": "2026-06-09T12:00:00",
+   "expense_id": "<expense_id#3>",
+   "updated_at": "2026-06-09T12:00:00",
+   "user_id": "<user_id#1>"
+  },
+  {
+   "amount": 180.0,
+   "category_id": "<category_id#1>",
+   "created_at": "2026-06-07T12:00:00",
+   "deleted_at": null,
+   "description": "Concert",
+   "expense_date": "2026-06-07T12:00:00",
+   "expense_id": "<expense_id#4>",
+   "updated_at": "2026-06-07T12:00:00",
+   "user_id": "<user_id#1>"
+  },
+  {
+   "amount": 1400.0,
+   "category_id": "<category_id#4>",
+   "created_at": "2026-06-03T12:00:00",
+   "deleted_at": null,
+   "description": "Rent",
+   "expense_date": "2026-06-03T12:00:00",
+   "expense_id": "<expense_id#5>",
+   "updated_at": "2026-06-03T12:00:00",
+   "user_id": "<user_id#1>"
+  },
+  {
+   "amount": 140.0,
+   "category_id": "<category_id#2>",
+   "created_at": "2026-06-01T12:00:00",
+   "deleted_at": null,
+   "description": "Groceries",
+   "expense_date": "2026-06-01T12:00:00",
+   "expense_id": "<expense_id#6>",
+   "updated_at": "2026-06-01T12:00:00",
+   "user_id": "<user_id#1>"
+  },
+  {
+   "amount": 64.2,
+   "category_id": "<category_id#2>",
+   "created_at": "2026-05-28T12:00:00",
+   "deleted_at": null,
+   "description": "Restaurant",
+   "expense_date": "2026-05-28T12:00:00",
+   "expense_id": "<expense_id#7>",
+   "updated_at": "2026-05-28T12:00:00",
+   "user_id": "<user_id#1>"
+  },
+  {
+   "amount": 89.99,
+   "category_id": "<category_id#5>",
+   "created_at": "2026-05-15T12:00:00",
+   "deleted_at": null,
+   "description": "Shoes",
+   "expense_date": "2026-05-15T12:00:00",
+   "expense_id": "<expense_id#8>",
+   "updated_at": "2026-05-15T12:00:00",
+   "user_id": "<user_id#1>"
+  },
+  {
+   "amount": 1400.0,
+   "category_id": "<category_id#4>",
+   "created_at": "2026-05-10T12:00:00",
+   "deleted_at": null,
+   "description": "Rent",
+   "expense_date": "2026-05-10T12:00:00",
+   "expense_id": "<expense_id#9>",
+   "updated_at": "2026-05-10T12:00:00",
+   "user_id": "<user_id#1>"
+  },
+  {
+   "amount": 120.75,
+   "category_id": "<category_id#2>",
+   "created_at": "2026-05-04T12:00:00",
+   "deleted_at": null,
+   "description": "Groceries",
+   "expense_date": "2026-05-04T12:00:00",
+   "expense_id": "<expense_id#10>",
+   "updated_at": "2026-05-04T12:00:00",
+   "user_id": "<user_id#1>"
+  },
+  {
+   "amount": 60.0,
+   "category_id": "<category_id#6>",
+   "created_at": "2026-04-21T12:00:00",
+   "deleted_at": null,
+   "description": "Train pass",
+   "expense_date": "2026-04-21T12:00:00",
+   "expense_id": "<expense_id#11>",
+   "updated_at": "2026-04-21T12:00:00",
+   "user_id": "<user_id#1>"
+  },
+  {
+   "amount": 1400.0,
+   "category_id": "<category_id#4>",
+   "created_at": "2026-04-09T12:00:00",
+   "deleted_at": null,
+   "description": "Rent",
+   "expense_date": "2026-04-09T12:00:00",
+   "expense_id": "<expense_id#12>",
+   "updated_at": "2026-04-09T12:00:00",
+   "user_id": "<user_id#1>"
+  },
+  {
+   "amount": 95.1,
+   "category_id": "<category_id#2>",
+   "created_at": "2026-04-02T12:00:00",
+   "deleted_at": null,
+   "description": "Groceries",
+   "expense_date": "2026-04-02T12:00:00",
+   "expense_id": "<expense_id#13>",
+   "updated_at": "2026-04-02T12:00:00",
+   "user_id": "<user_id#1>"
+  },
+  {
+   "amount": 24.0,
+   "category_id": "<category_id#1>",
+   "created_at": "2026-03-19T12:00:00",
+   "deleted_at": null,
+   "description": "Cinema",
+   "expense_date": "2026-03-19T12:00:00",
+   "expense_id": "<expense_id#14>",
+   "updated_at": "2026-03-19T12:00:00",
+   "user_id": "<user_id#1>"
+  },
+  {
+   "amount": 1400.0,
+   "category_id": "<category_id#4>",
+   "created_at": "2026-03-11T12:00:00",
+   "deleted_at": null,
+   "description": "Rent",
+   "expense_date": "2026-03-11T12:00:00",
+   "expense_id": "<expense_id#15>",
+   "updated_at": "2026-03-11T12:00:00",
+   "user_id": "<user_id#1>"
+  },
+  {
+   "amount": 82.4,
+   "category_id": "<category_id#2>",
+   "created_at": "2026-03-03T12:00:00",
+   "deleted_at": null,
+   "description": "Groceries",
+   "expense_date": "2026-03-03T12:00:00",
+   "expense_id": "<expense_id#16>",
+   "updated_at": "2026-03-03T12:00:00",
+   "user_id": "<user_id#1>"
+  }
+ ],
+ "summary": {
+  "average_per_day": 212.19,
+  "by_category": {
+   "Entertainment": 180.0,
+   "Food": 215.5,
+   "Rent": 1400.0,
+   "Shopping": 1299.0,
+   "Utilities": 88.3
+  },
+  "day": null,
+  "days_elapsed": 15,
+  "end_date": "2026-07-01T00:00:00",
+  "is_current_month": true,
+  "month": 6,
+  "quarter": null,
+  "start_date": "2026-06-01T00:00:00",
+  "total_days": 30,
+  "total_expense": 3182.8,
+  "user_id": "<user_id#1>",
+  "week": null,
+  "year": 2026
+ },
+ "summary_last_month": {
+  "average_per_day": 54.03,
+  "by_category": {
+   "Food": 184.95,
+   "Rent": 1400.0,
+   "Shopping": 89.99
+  },
+  "day": null,
+  "days_elapsed": 31,
+  "end_date": "2026-06-01T00:00:00",
+  "is_current_month": false,
+  "month": 5,
+  "quarter": null,
+  "start_date": "2026-05-01T00:00:00",
+  "total_days": 31,
+  "total_expense": 1674.94,
+  "user_id": "<user_id#1>",
+  "week": null,
+  "year": 2026
+ },
+ "trend": {
+  "trend": [
+   {
+    "label": "Jan 2026",
+    "month": 1,
+    "total": 0.0,
+    "year": 2026
+   },
+   {
+    "label": "Feb 2026",
+    "month": 2,
+    "total": 0.0,
+    "year": 2026
+   },
+   {
+    "label": "Mar 2026",
+    "month": 3,
+    "total": 1506.4,
+    "year": 2026
+   },
+   {
+    "label": "Apr 2026",
+    "month": 4,
+    "total": 1555.1,
+    "year": 2026
+   },
+   {
+    "label": "May 2026",
+    "month": 5,
+    "total": 1674.94,
+    "year": 2026
+   },
+   {
+    "label": "Jun 2026",
+    "month": 6,
+    "total": 3182.8,
+    "year": 2026
+   }
+  ]
+ }
+}

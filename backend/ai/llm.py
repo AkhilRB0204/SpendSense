@@ -9,6 +9,7 @@ from sqlalchemy import func
 from sqlalchemy.orm import Session
 
 from database import models
+from scope import owns, as_view, personal_user, row_view
 import bills
 
 """
@@ -59,7 +60,7 @@ def build_financial_context(db: Session, user_id: int) -> str:
     """Summarize the user's spending into a compact text snapshot for the model."""
     now = datetime.now()
     base = db.query(models.Expense).filter(
-        models.Expense.user_id == user_id,
+        owns(models.Expense, user_id),
         models.Expense.deleted_at.is_(None),
     )
 
@@ -76,7 +77,7 @@ def build_financial_context(db: Session, user_id: int) -> str:
         func.extract('month', models.Expense.expense_date),
         func.sum(models.Expense.amount),
     ).filter(
-        models.Expense.user_id == user_id,
+        owns(models.Expense, user_id),
         models.Expense.deleted_at.is_(None),
         models.Expense.expense_date >= month_starts[0],
     ).group_by(
@@ -93,7 +94,7 @@ def build_financial_context(db: Session, user_id: int) -> str:
         results = db.query(models.Category.name, func.sum(models.Expense.amount))\
             .join(models.Expense, models.Expense.category_id == models.Category.category_id)\
             .filter(
-                models.Expense.user_id == user_id,
+                owns(models.Expense, user_id),
                 models.Expense.deleted_at.is_(None),
                 models.Expense.expense_date >= start,
                 models.Expense.expense_date < end,
@@ -116,12 +117,12 @@ def build_financial_context(db: Session, user_id: int) -> str:
 
     budget_lines = []
     budgets = db.query(models.Budget).filter(
-        models.Budget.user_id == user_id,
+        owns(models.Budget, user_id),
         models.Budget.is_active == 1,
     ).all()
     for b in budgets:
         q = db.query(func.sum(models.Expense.amount)).filter(
-            models.Expense.user_id == user_id,
+            owns(models.Expense, user_id),
             models.Expense.deleted_at.is_(None),
             models.Expense.expense_date >= this_month_start,
         )

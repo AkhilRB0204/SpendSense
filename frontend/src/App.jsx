@@ -6,14 +6,21 @@ import {
 import {
   DollarSign, TrendingUp, Calendar, CreditCard, MessageCircle,
   PlusCircle, Target, Menu, X, LogOut, Send, Trash2, Download,
-  Search, ChevronLeft, ChevronRight, AlertTriangle, Bookmark, Check, Pencil, Upload, Repeat, PiggyBank
+  Search, ChevronLeft, ChevronRight, AlertTriangle, Bookmark, Check, Pencil, Upload, Repeat, PiggyBank, Users
 } from 'lucide-react';
 import ImportExpenses from './ImportExpenses';
 import Bills from './Bills';
 import Goals, { ProgressBar } from './Goals';
 import { DISCLAIMER as GOALS_DISCLAIMER } from './utils/goals';
 import { goalsSummary } from './services/goalsApi';
-import { readError } from './services/api';
+import Households from './Households';
+import { listHouseholds } from './services/householdsApi';
+import { getView, setView, withView, takeJoinCode } from './services/view';
+
+// An invite link (?join=CODE) is read and stripped from the address bar as soon as the app loads;
+// the code is kept in memory only and sent in a POST body when the user confirms.
+const INITIAL_JOIN_CODE = typeof window !== 'undefined' ? takeJoinCode() : null;
+import { readError, deleteUser } from './services/api';
 import { startDemo, upgradeDemo } from './services/auth';
 import { formatCurrency, pluralize, todayMDY } from './utils/format';
 import PrivacyNotice from './PrivacyNotice';
@@ -88,7 +95,7 @@ async function getCurrentUser() {
 }
 
 async function fetchExpenses() {
-  const response = handle401(await fetch(`${API_BASE}/expenses`, { headers: getAuthHeaders() }));
+  const response = handle401(await fetch(`${API_BASE}${withView('/expenses')}`, { headers: getAuthHeaders() }));
   if (!response.ok) throw new Error('Failed to fetch expenses');
   return await response.json();
 }
@@ -96,7 +103,7 @@ async function fetchExpenses() {
 async function createExpense(category_id, amount, description, created_at) {
   const body = { category_id, amount, description };
   if (created_at) body.created_at = created_at;
-  const response = handle401(await fetch(`${API_BASE}/expenses`, {
+  const response = handle401(await fetch(`${API_BASE}${withView('/expenses')}`, {
     method: 'POST', headers: getAuthHeaders(), body: JSON.stringify(body)
   }));
   if (!response.ok) throw new Error(await readError(response, 'Failed to create expense'));
@@ -120,13 +127,13 @@ async function deleteExpense(expenseId) {
 }
 
 async function fetchCategories() {
-  const response = handle401(await fetch(`${API_BASE}/categories`, { headers: getAuthHeaders() }));
+  const response = handle401(await fetch(`${API_BASE}${withView('/categories')}`, { headers: getAuthHeaders() }));
   if (!response.ok) throw new Error('Failed to fetch categories');
   return await response.json();
 }
 
 async function createCategory(name) {
-  const response = await fetch(`${API_BASE}/categories`, {
+  const response = await fetch(`${API_BASE}${withView('/categories')}`, {
     method: 'POST', headers: getAuthHeaders(), body: JSON.stringify({ name })
   });
   if (!response.ok) throw new Error(await readError(response, 'Failed to create category'));
@@ -134,31 +141,31 @@ async function createCategory(name) {
 }
 
 async function fetchExpenseSummary(month, year) {
-  const response = await fetch(`${API_BASE}/expenses/summary?month=${month}&year=${year}`, { headers: getAuthHeaders() });
+  const response = await fetch(`${API_BASE}${withView(`/expenses/summary?month=${month}&year=${year}`)}`, { headers: getAuthHeaders() });
   if (!response.ok) throw new Error('Failed to fetch summary');
   return await response.json();
 }
 
 async function fetchMonthlyTrend(months = 6) {
-  const response = handle401(await fetch(`${API_BASE}/expenses/trend?months=${months}`, { headers: getAuthHeaders() }));
+  const response = handle401(await fetch(`${API_BASE}${withView(`/expenses/trend?months=${months}`)}`, { headers: getAuthHeaders() }));
   if (!response.ok) throw new Error('Failed to fetch trend');
   return await response.json();
 }
 
 async function fetchBudgetStatus() {
-  const response = handle401(await fetch(`${API_BASE}/budgets/status`, { headers: getAuthHeaders() }));
+  const response = handle401(await fetch(`${API_BASE}${withView('/budgets/status')}`, { headers: getAuthHeaders() }));
   if (!response.ok) throw new Error('Failed to fetch budget status');
   return await response.json();
 }
 
 async function fetchBudgetAlerts() {
-  const response = handle401(await fetch(`${API_BASE}/budgets/alerts`, { headers: getAuthHeaders() }));
+  const response = handle401(await fetch(`${API_BASE}${withView('/budgets/alerts')}`, { headers: getAuthHeaders() }));
   if (!response.ok) throw new Error('Failed to fetch budget alerts');
   return await response.json();
 }
 
 async function createBudget(category_id, amount, period, alert_threshold) {
-  const response = await fetch(`${API_BASE}/budgets`, {
+  const response = await fetch(`${API_BASE}${withView('/budgets')}`, {
     method: 'POST', headers: getAuthHeaders(),
     body: JSON.stringify({ category_id: category_id || null, amount, period, alert_threshold })
   });
@@ -174,7 +181,7 @@ async function deleteBudget(budgetId) {
 
 async function queryAI(query, context = []) {
   const response = await fetch(`${API_BASE}/ai/query`, {
-    method: 'POST', headers: getAuthHeaders(), body: JSON.stringify({ query, context })
+    method: 'POST', headers: getAuthHeaders(), body: JSON.stringify({ query, context, household_id: getView() })
   });
   if (response.status === 401) { localStorage.removeItem('access_token'); window.location.reload(); return; }
   if (!response.ok) throw new Error(await readError(response, 'Failed to query AI'));
@@ -227,8 +234,36 @@ export default function App() {
   const [currentPage, setCurrentPage] = useState('login');
   const [user, setUser] = useState(null);
   const [loading, setLoading] = useState(true);
+  const [householdsList, setHouseholdsList] = useState([]);
+  const [view, setViewState] = useState(getView());       // null = Personal
+  const [pendingJoin, setPendingJoin] = useState(INITIAL_JOIN_CODE);
+  const [accountError, setAccountError] = useState('');
 
   useEffect(() => { checkAuth(); }, []);
+
+  const switchView = (householdId) => {
+    setView(householdId); setViewState(householdId);
+    if (householdId && PERSONAL_ONLY.includes(currentPage)) setCurrentPage('dashboard');
+  };
+  const refreshHouseholds = () => listHouseholds()
+    .then(list => {
+      setHouseholdsList(list);
+      // A remembered household the user is no longer in falls back to Personal
+      if (getView() && !list.some(h => h.household_id === getView())) { setView(null); setViewState(null); }
+    })
+    .catch(err => console.error('Households load failed:', err));
+  useEffect(() => { if (user) refreshHouseholds(); }, [user]);
+  const page = user && pendingJoin ? 'households' : currentPage;
+
+  const logout = () => { localStorage.removeItem('access_token'); setView(null); setViewState(null); setUser(null); setCurrentPage('login'); };
+  const deleteAccount = async () => {
+    if (!window.confirm('Delete your account? You will be signed out and your data will no longer be available.')) return;
+    setAccountError('');
+    try { await deleteUser(user.user_id); logout(); }
+    catch (err) { setAccountError(err.message); }   // e.g. "Transfer ownership of Flat 4B before deleting your account."
+  };   // an invite link opens the join prompt
+  const current = householdsList.find(h => h.household_id === view);
+  const role = view ? current?.role : 'owner';   // personal: you own everything
 
   const checkAuth = async () => {
     try {
@@ -252,17 +287,27 @@ export default function App() {
   return (
     <div className="min-h-screen bg-gradient-to-br from-indigo-50 via-white to-purple-50">
       {user.is_guest && <GuestBanner onUpgraded={async () => setUser(await getCurrentUser())} />}
-      <Navigation currentPage={currentPage} setCurrentPage={setCurrentPage}
-        onLogout={() => { localStorage.removeItem('access_token'); setUser(null); setCurrentPage('login'); }}
-        user={user} />
-      <main className="max-w-7xl mx-auto px-4 py-8">
-        {currentPage === 'dashboard' && <Dashboard user={user} />}
-        {currentPage === 'expenses'  && <Expenses  user={user} />}
-        {currentPage === 'budgets'   && <Budgets   user={user} />}
-        {currentPage === 'bills'     && <Bills />}
-        {currentPage === 'goals'     && <Goals />}
-        {currentPage === 'import'    && <ImportExpenses />}
-        {currentPage === 'ai-chat'   && <AIChat    user={user} />}
+      <Navigation currentPage={page} setCurrentPage={setCurrentPage}
+        onLogout={logout} onDeleteAccount={user.is_guest ? null : deleteAccount}
+        user={user} households={householdsList} view={view} onSwitch={switchView} />
+      {/* Remounted on every view switch, so each page reloads its data for the new view */}
+      <main key={view ?? 'personal'} className="max-w-7xl mx-auto px-4 py-8">
+        {accountError && <div className="mb-4"><PageError message={accountError} onDismiss={() => setAccountError('')} /></div>}
+        {view && current && (
+          <div className="mb-4 text-sm text-indigo-800 bg-indigo-50 border border-indigo-100 rounded-lg px-4 py-2">
+            Viewing <strong>{current.name}</strong> (shared) as {current.role}. Your personal expenses aren't shown here.
+          </div>
+        )}
+        {page === 'dashboard' && <Dashboard user={user} view={view} />}
+        {page === 'expenses'  && <Expenses  user={user} view={view} role={role} />}
+        {page === 'budgets'   && <Budgets   user={user} view={view} role={role} />}
+        {page === 'bills'     && <Bills />}
+        {page === 'goals'     && <Goals />}
+        {page === 'import'    && <ImportExpenses />}
+        {page === 'households' && <Households user={user} pendingCode={pendingJoin}
+          clearPending={() => { setPendingJoin(null); setCurrentPage('households'); }}
+          onHouseholdsChanged={refreshHouseholds} onSwitch={(id) => { switchView(id); setCurrentPage('dashboard'); }} />}
+        {page === 'ai-chat'   && <AIChat    user={user} />}
       </main>
     </div>
   );
@@ -331,17 +376,33 @@ function GuestBanner({ onUpgraded }) {
 
 // ── Navigation ─────────────────────────────────────────────────────────────
 
-function Navigation({ currentPage, setCurrentPage, onLogout, user }) {
+// Bills, goals and CSV import are personal; they're hidden while a household is selected
+const PERSONAL_ONLY = ['bills', 'goals', 'import'];
+
+function ViewSwitcher({ households, view, onSwitch }) {
+  if (!households.length) return null;
+  return (
+    <select value={view ?? ''} onChange={e => onSwitch(e.target.value ? Number(e.target.value) : null)}
+      aria-label="Personal or household view" className="px-2 py-2 border border-gray-300 rounded-lg text-sm bg-white">
+      <option value="">Personal</option>
+      {households.map(h => <option key={h.household_id} value={h.household_id}>{h.name}</option>)}
+    </select>
+  );
+}
+
+function Navigation({ currentPage, setCurrentPage, onLogout, onDeleteAccount, user, households = [], view = null, onSwitch }) {
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
-  const navItems = [
+  const allItems = [
     { id: 'dashboard', label: 'Dashboard',    icon: TrendingUp },
     { id: 'expenses',  label: 'Expenses',     icon: DollarSign },
     { id: 'budgets',   label: 'Budgets',      icon: Target },
     { id: 'bills',     label: 'Bills',        icon: Repeat },
     { id: 'goals',     label: 'Goals',        icon: PiggyBank },
     { id: 'import',    label: 'Import',       icon: Upload },
+    { id: 'households', label: 'Shared',      icon: Users },
     { id: 'ai-chat',   label: 'AI Assistant', icon: MessageCircle }
   ];
+  const navItems = view ? allItems.filter(i => !PERSONAL_ONLY.includes(i.id)) : allItems;
   return (
     <nav className="bg-white shadow-lg sticky top-0 z-50">
       <div className="max-w-7xl mx-auto px-4">
@@ -363,7 +424,9 @@ function Navigation({ currentPage, setCurrentPage, onLogout, user }) {
           </div>
 
           <div className="hidden md:flex items-center space-x-3">
+            <ViewSwitcher households={households} view={view} onSwitch={onSwitch} />
             <span className="text-sm text-gray-600">{user?.name || 'User'}</span>
+            {onDeleteAccount && <button onClick={onDeleteAccount} className="text-xs text-gray-500 hover:text-red-600 underline">Delete account</button>}
             <button onClick={onLogout} className="flex items-center space-x-2 px-4 py-2 bg-red-50 text-red-600 rounded-lg hover:bg-red-100 transition">
               <LogOut className="w-4 h-4" /><span>Logout</span>
             </button>
@@ -376,12 +439,15 @@ function Navigation({ currentPage, setCurrentPage, onLogout, user }) {
 
         {mobileMenuOpen && (
           <div className="md:hidden py-4 border-t">
+            <div className="px-4 pb-3"><ViewSwitcher households={households} view={view} onSwitch={onSwitch} /></div>
             {navItems.map(({ id, label, icon: Icon }) => (
               <button key={id} onClick={() => { setCurrentPage(id); setMobileMenuOpen(false); }}
                 className={`flex items-center space-x-3 w-full px-4 py-3 rounded-lg transition ${currentPage === id ? 'bg-indigo-100 text-indigo-700' : 'text-gray-600 hover:bg-gray-100'}`}>
                 <Icon className="w-5 h-5" /><span className="font-medium">{label}</span>
               </button>
             ))}
+            {onDeleteAccount && <button onClick={() => { setMobileMenuOpen(false); onDeleteAccount(); }}
+              className="w-full px-4 py-3 text-left text-sm text-gray-600 hover:bg-red-50 rounded-lg transition mt-2">Delete account</button>}
             <button onClick={onLogout} className="flex items-center space-x-3 w-full px-4 py-3 text-red-600 hover:bg-red-50 rounded-lg transition mt-2">
               <LogOut className="w-5 h-5" /><span className="font-medium">Logout</span>
             </button>
@@ -590,7 +656,7 @@ function AuthPage({ onLogin }) {
 
 // ── Dashboard ──────────────────────────────────────────────────────────────
 
-function Dashboard({ user }) {
+function Dashboard({ user, view = null }) {
   const now = new Date();
   const [selectedMonth, setSelectedMonth] = useState(now.getMonth() + 1);
   const [selectedYear, setSelectedYear]   = useState(now.getFullYear());
@@ -602,7 +668,9 @@ function Dashboard({ user }) {
   const [loading, setLoading]       = useState(true);
 
   const [goals, setGoals] = useState(null);   // savings goals summary card
-  useEffect(() => { goalsSummary().then(setGoals).catch(err => console.error('Goals load failed:', err)); }, []);
+  useEffect(() => {   // savings goals are personal
+    if (!view) goalsSummary().then(setGoals).catch(err => console.error('Goals load failed:', err));
+  }, [view]);
   useEffect(() => { loadDashboard(); }, [selectedMonth, selectedYear]);
   useEffect(() => {
     fetchMonthlyTrend(trendMonths)
@@ -795,7 +863,10 @@ function Dashboard({ user }) {
 
 // ── Expenses ───────────────────────────────────────────────────────────────
 
-function Expenses({ user }) {
+function Expenses({ user, view = null, role = 'owner' }) {
+  const canEdit = role === 'owner' || role === 'editor';
+  // Owners delete any shared expense; editors only those they added (the server enforces this too)
+  const canDelete = (e) => !view || role === 'owner' || (role === 'editor' && e.user_id === user.user_id);
   const [expenses, setExpenses]     = useState([]);
   const [categories, setCategories] = useState([]);
   const [showAddModal, setShowAddModal] = useState(false);
@@ -909,10 +980,10 @@ function Expenses({ user }) {
           className="flex items-center gap-2 px-4 py-2 bg-purple-50 text-purple-700 rounded-lg hover:bg-purple-100 transition text-sm font-medium">
           <Bookmark className="w-4 h-4" /><span>Templates {templates.length > 0 && `(${templates.length})`}</span>
         </button>
-        <button onClick={openModal}
+        {canEdit && <button onClick={openModal}
           className="flex items-center gap-2 px-4 py-2 bg-indigo-600 text-white rounded-lg hover:bg-indigo-700 transition">
           <PlusCircle className="w-5 h-5" /><span>Add Expense</span>
-        </button>
+        </button>}
       </div>
 
       <PageError message={pageError} onDismiss={() => setPageError('')} />
@@ -979,7 +1050,15 @@ function Expenses({ user }) {
                       <td className="px-6 py-4 whitespace-nowrap text-sm text-gray-600">
                         {new Date(expense.expense_date).toLocaleDateString()}
                       </td>
-                      <td className="px-6 py-4 text-sm text-gray-900">{expense.description}</td>
+                      <td className="px-6 py-4 text-sm text-gray-900">
+                        {expense.description}
+                        {expense.added_by && (
+                          <div className="text-xs text-gray-500">
+                            Added by {expense.added_by}
+                            {expense.edited_by && expense.edited_by !== expense.added_by && <> · edited by {expense.edited_by}</>}
+                          </div>
+                        )}
+                      </td>
                       <td className="px-6 py-4 whitespace-nowrap">
                         <span className="px-3 py-1 text-xs font-medium rounded-full bg-indigo-100 text-indigo-800">
                           {catMap[expense.category_id] || 'Unknown'}
@@ -989,18 +1068,18 @@ function Expenses({ user }) {
                         {formatCurrency(expense.amount)}
                       </td>
                       <td className="px-6 py-4 whitespace-nowrap flex items-center gap-3">
-                        <button onClick={() => openEdit(expense)} title="Edit"
+                        {canEdit && <button onClick={() => openEdit(expense)} title="Edit"
                           className="text-indigo-400 hover:text-indigo-700 transition">
                           <Pencil className="w-4 h-4" />
-                        </button>
+                        </button>}
                         <button onClick={() => saveAsTemplate(expense)} title="Save as template"
                           className="text-purple-400 hover:text-purple-700 transition">
                           <Bookmark className="w-4 h-4" />
                         </button>
-                        <button onClick={() => handleDelete(expense.expense_id)} title="Delete"
+                        {canDelete(expense) && <button onClick={() => handleDelete(expense.expense_id)} title="Delete"
                           className="text-red-400 hover:text-red-700 transition">
                           <Trash2 className="w-4 h-4" />
-                        </button>
+                        </button>}
                       </td>
                     </tr>
                   ))}
@@ -1075,7 +1154,8 @@ function Expenses({ user }) {
 
 // ── Budgets ────────────────────────────────────────────────────────────────
 
-function Budgets({ user }) {
+function Budgets({ user, view = null, role = 'owner' }) {
+  const canManage = !view || role === 'owner';   // household budgets: owner only
   const [budgets, setBudgets]       = useState([]);
   const [categories, setCategories] = useState([]);
   const [showAddModal, setShowAddModal] = useState(false);
@@ -1125,10 +1205,10 @@ function Budgets({ user }) {
     <div className="space-y-6">
       <div className="flex items-center justify-between">
         <h1 className="text-3xl font-bold text-gray-900">Budgets</h1>
-        <button onClick={openModal}
+        {canManage && <button onClick={openModal}
           className="flex items-center gap-2 px-4 py-2 bg-indigo-600 text-white rounded-lg hover:bg-indigo-700 transition">
           <Target className="w-5 h-5" /><span>Set Budget</span>
-        </button>
+        </button>}
       </div>
 
       <PageError message={pageError} onDismiss={() => setPageError('')} />
@@ -1152,9 +1232,9 @@ function Budgets({ user }) {
                   <h3 className="text-lg font-semibold text-gray-900">{budget.category_name || 'Overall Budget'}</h3>
                   <p className="text-sm text-gray-500 capitalize">{budget.period}</p>
                 </div>
-                <button onClick={() => handleDelete(budget.budget_id)} className="text-red-400 hover:text-red-700 transition">
+                {canManage && <button onClick={() => handleDelete(budget.budget_id)} className="text-red-400 hover:text-red-700 transition">
                   <Trash2 className="w-5 h-5" />
-                </button>
+                </button>}
               </div>
 
               <div className="space-y-3">
