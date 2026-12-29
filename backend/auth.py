@@ -5,6 +5,8 @@ from jose import JWTError, jwt
 from passlib.context import CryptContext
 from fastapi import HTTPException, Depends
 from fastapi.security import OAuth2PasswordBearer
+from sqlalchemy.orm import Session
+from database.database import get_db
 from dotenv import load_dotenv
 
 load_dotenv()
@@ -96,47 +98,34 @@ def decode_access_token(token: str) -> dict | None:
         return None
 
 # get current user from token
-def get_current_user(token: str = Depends(oauth2_scheme)):
+def get_current_user(token: str = Depends(oauth2_scheme), db: Session = Depends(get_db)):
     """
     Extract and validate the current user from JWT token.
-    Used as a dependency in protected routes.
+    Used as a dependency in protected routes. Uses the request's own database session.
     """
     credentials_exception = HTTPException(
         status_code=401,
         detail="Could not validate credentials",
         headers={"WWW-Authenticate": "Bearer"},
     )
-    
+
     try:
         payload = decode_access_token(token)
         if payload is None:
             raise credentials_exception
-        
+
         email: str = payload.get("sub")
         if email is None:
             raise credentials_exception
-        
-        # Import here to avoid circular import
-        from database import crud
-        from database.database import SessionLocal
-        
-        db = SessionLocal()
-        try:
-            user = crud.get_user_by_email(db, email)
-            if user is None:
-                raise credentials_exception
-            # A demo guest past its 24 hours is gone, even before the cleanup deletes the rows
-            if user.is_guest and user.guest_expires_at and user.guest_expires_at <= datetime.utcnow():
-                raise credentials_exception
-            
-            # Return user info as dict
-            return {
-                "user_id": user.user_id,
-                "email": user.email,
-                "name": user.name
-            }
-        finally:
-            db.close()
-            
+
+        from database import crud   # imported here to avoid a circular import
+        user = crud.get_user_by_email(db, email)
+        if user is None:
+            raise credentials_exception
+        # A demo guest past its 24 hours is gone, even before the cleanup deletes the rows
+        if user.is_guest and user.guest_expires_at and user.guest_expires_at <= datetime.utcnow():
+            raise credentials_exception
+
+        return {"user_id": user.user_id, "email": user.email, "name": user.name}
     except JWTError:
         raise credentials_exception

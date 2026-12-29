@@ -52,7 +52,9 @@ def llm_enabled() -> bool:
 def _get_client() -> anthropic.Anthropic:
     global _client
     if _client is None:
-        _client = anthropic.Anthropic(timeout=60.0)
+        # At most ~30 s in total (15 s, one retry) before the built-in answer is used instead;
+        # the SDK default (60 s, two retries) could hold a request and a server thread for minutes.
+        _client = anthropic.Anthropic(timeout=15.0, max_retries=1)
     return _client
 
 
