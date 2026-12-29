@@ -4,7 +4,7 @@
 import React, { useEffect, useState } from 'react';
 import { Upload, AlertTriangle, Check, X } from 'lucide-react';
 import { previewCsv, parseCsv, commitImport, fetchCategories, MAX_IMPORT_BYTES } from './services/importApi';
-import { formatCurrency } from './utils/format';
+import { formatCurrency, pluralize } from './utils/format';
 
 const FIELDS = [
   { key: 'date', label: 'Date' },
@@ -101,8 +101,8 @@ export default function ImportExpenses() {
         <div role="status" className="p-4 rounded-lg bg-green-50 border border-green-100 text-green-800 flex items-start gap-2">
           <Check className="w-5 h-5 mt-0.5" />
           <div className="flex-1">
-            Imported {result.imported} expense{result.imported === 1 ? '' : 's'}.
-            {result.skipped_duplicates > 0 && ` Skipped ${result.skipped_duplicates} likely duplicate${result.skipped_duplicates === 1 ? '' : 's'}.`}
+            Imported {pluralize(result.imported, 'expense')}.
+            {result.skipped_duplicates > 0 && ` Skipped ${pluralize(result.skipped_duplicates, 'likely duplicate')}.`}
           </div>
           <button onClick={reset} className="text-sm font-medium underline">Import another file</button>
         </div>
@@ -121,7 +121,7 @@ export default function ImportExpenses() {
       {/* Step 2: preview and map columns */}
       {preview && (
         <div className="bg-white rounded-xl shadow p-6 space-y-4">
-          <h2 className="text-lg font-semibold">Preview <span className="text-sm font-normal text-gray-500">(first {preview.rows.length} of {preview.total_rows} rows)</span></h2>
+          <h2 className="text-lg font-semibold">Preview <span className="text-sm font-normal text-gray-500">(first {preview.rows.length} of {pluralize(preview.total_rows, 'row')})</span></h2>
           <div className="overflow-x-auto border rounded-lg">
             <table className="min-w-full text-sm">
               <thead className="bg-gray-50">
@@ -174,7 +174,7 @@ export default function ImportExpenses() {
         <div className="bg-white rounded-xl shadow p-6 space-y-4">
           <h2 className="text-lg font-semibold">Review</h2>
           <p className="text-sm text-gray-700">
-            {toSave.length} to import · {parsed.duplicates} likely duplicate{parsed.duplicates === 1 ? '' : 's'} will be skipped · {parsed.errors.length} row{parsed.errors.length === 1 ? '' : 's'} couldn't be read
+            {toSave.length} to import · {pluralize(parsed.duplicates, 'likely duplicate')} will be skipped · {pluralize(parsed.errors.length, 'row')} couldn't be read
           </p>
 
           {parsed.errors.length > 0 && (
@@ -219,10 +219,10 @@ export default function ImportExpenses() {
             </div>
           )}
 
-          {missingCategory > 0 && <p className="text-sm text-red-600">Choose a category for {missingCategory} row{missingCategory === 1 ? '' : 's'}.</p>}
+          {missingCategory > 0 && <p className="text-sm text-red-600">Choose a category for {pluralize(missingCategory, 'row')}.</p>}
           <button onClick={onSave} disabled={busy || toSave.length === 0 || missingCategory > 0}
             className="px-4 py-2 bg-indigo-600 text-white rounded-lg disabled:opacity-50">
-            Import {toSave.length} expense{toSave.length === 1 ? '' : 's'}
+            Import {pluralize(toSave.length, 'expense')}
           </button>
         </div>
       )}

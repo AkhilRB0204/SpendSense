@@ -12,7 +12,8 @@ import ImportExpenses from './ImportExpenses';
 import Bills from './Bills';
 import { readError } from './services/api';
 import { startDemo, upgradeDemo } from './services/auth';
-import { formatCurrency } from './utils/format';
+import { formatCurrency, pluralize, todayMDY } from './utils/format';
+import PrivacyNotice from './PrivacyNotice';
 
 const API_BASE = import.meta.env.VITE_API_URL || 'http://127.0.0.1:8000';
 const TEMPLATES_KEY = 'spendsense_templates';
@@ -144,6 +145,12 @@ async function fetchMonthlyTrend(months = 6) {
 async function fetchBudgetStatus() {
   const response = handle401(await fetch(`${API_BASE}/budgets/status`, { headers: getAuthHeaders() }));
   if (!response.ok) throw new Error('Failed to fetch budget status');
+  return await response.json();
+}
+
+async function fetchBudgetAlerts() {
+  const response = handle401(await fetch(`${API_BASE}/budgets/alerts`, { headers: getAuthHeaders() }));
+  if (!response.ok) throw new Error('Failed to fetch budget alerts');
   return await response.json();
 }
 
@@ -460,12 +467,6 @@ function toFormDate(iso) {
 
 // Things worth a second look before saving an expense; '' when there's nothing to warn about
 const LARGE_AMOUNT = 10000;
-const PRIVACY_NOTE = "Don't enter card numbers, account numbers, passwords or other sensitive details. Chat messages are sent to an AI provider (Anthropic).";
-// Today as MM/DD/YYYY (the format the expense form accepts), for the date placeholder
-const todayMDY = () => {
-  const d = new Date();
-  return `${String(d.getMonth() + 1).padStart(2, '0')}/${String(d.getDate()).padStart(2, '0')}/${d.getFullYear()}`;
-};
 // Same limit the API enforces (backend/database/schemas.py MAX_EXPENSE_AMOUNT)
 const MAX_EXPENSE_AMOUNT = 1000000;
 const EXPENSE_AMOUNT_MSG = 'Amount must be greater than 0 and at most 1,000,000.00';
@@ -592,6 +593,7 @@ function Dashboard({ user }) {
   const [trendData, setTrendData]   = useState([]);
   const [trendMonths, setTrendMonths] = useState(6);
   const [budgetAlerts, setBudgetAlerts] = useState([]);
+  const [overallBudget, setOverallBudget] = useState(null);
   const [loading, setLoading]       = useState(true);
 
   useEffect(() => { loadDashboard(); }, [selectedMonth, selectedYear]);
@@ -604,12 +606,13 @@ function Dashboard({ user }) {
   const loadDashboard = async () => {
     setLoading(true);
     try {
-      const [summary, budgets] = await Promise.all([
+      const [summary, alerts] = await Promise.all([
         fetchExpenseSummary(selectedMonth, selectedYear),
-        fetchBudgetStatus()
+        fetchBudgetAlerts()
       ]);
       setStats(summary);
-      setBudgetAlerts(budgets.filter(b => b.is_over_budget || b.should_alert));
+      setBudgetAlerts(alerts.alerts);
+      setOverallBudget(alerts.overall);
     } catch (err) { console.error('Dashboard load failed:', err); }
     finally { setLoading(false); }
   };
@@ -633,16 +636,14 @@ function Dashboard({ user }) {
 
   return (
     <div className="space-y-6">
-      {/* Budget alert banners */}
-      {budgetAlerts.length > 0 && (
+      {/* Budget alert banners: same wording as the assistant's budget check (backend/budget_alerts.py) */}
+      {(budgetAlerts.length > 0 || overallBudget) && (
         <div className="space-y-2">
-          {budgetAlerts.map(b => (
+          {[...budgetAlerts, ...(overallBudget ? [overallBudget] : [])].map(b => (
             <div key={b.budget_id}
-              className={`flex items-center gap-3 px-4 py-3 rounded-xl text-sm font-medium ${b.is_over_budget ? 'bg-red-50 border border-red-200 text-red-800' : 'bg-yellow-50 border border-yellow-200 text-yellow-800'}`}>
+              className={`flex items-center gap-3 px-4 py-3 rounded-xl text-sm font-medium ${b.level === 'over' ? 'bg-red-50 border border-red-200 text-red-800' : b.level === 'warning' ? 'bg-yellow-50 border border-yellow-200 text-yellow-800' : 'bg-green-50 border border-green-200 text-green-800'}`}>
               <AlertTriangle className="w-5 h-5 flex-shrink-0" />
-              {b.is_over_budget
-                ? `Over budget on ${b.category_name || 'Overall'}: spent ${formatCurrency(b.spent_amount)} of ${formatCurrency(b.budget_amount)}`
-                : `Approaching limit on ${b.category_name || 'Overall'}: ${b.percentage_used.toFixed(0)}% used (${formatCurrency(b.remaining_amount)} left)`}
+              {b.message}
             </div>
           ))}
         </div>
@@ -682,8 +683,8 @@ function Dashboard({ user }) {
           <p className="text-3xl font-bold text-gray-900">{formatCurrency(stats?.average_per_day)}</p>
           <p className="text-sm text-gray-500 mt-2">
             {stats?.is_current_month
-              ? `${stats.days_elapsed} ${stats.days_elapsed === 1 ? 'day' : 'days'} so far`
-              : `${stats?.days_elapsed || 0} days`}
+              ? `${pluralize(stats.days_elapsed, 'day')} so far`
+              : pluralize(stats?.days_elapsed || 0, 'day')}
           </p>
         </div>
 
@@ -984,7 +985,7 @@ function Expenses({ user }) {
         }
         {filtered.length > 0 && (
           <div className="px-6 py-3 bg-gray-50 border-t border-gray-200 text-sm text-gray-500">
-            Showing {filtered.length} of {expenses.length} expenses
+            Showing {filtered.length} of {pluralize(expenses.length, 'expense')}
             {(search || filterCat) && ' (filtered)'}
           </div>
         )}
@@ -1018,7 +1019,7 @@ function Expenses({ user }) {
                 <input type="text" value={formData.description}
                   onChange={e => setField('description', e.target.value)}
                   className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-indigo-500" required />
-                <p className="mt-1 text-xs text-gray-500">{PRIVACY_NOTE}</p>
+                <PrivacyNotice />
               </div>
               <div>
                 <label className="block text-sm font-medium text-gray-700 mb-1">
@@ -1485,7 +1486,7 @@ function AIChat({ user }) {
               <Send className="w-4 h-4" /><span>Send</span>
             </button>
           </form>
-          <p className="mt-2 text-xs text-gray-500">{PRIVACY_NOTE}</p>
+          <PrivacyNotice className="mt-2" />
         </div>
       </div>
     </div>

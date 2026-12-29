@@ -24,6 +24,7 @@ from database.migrations import run_migrations
 
 from ai.processor import process_ai_query
 from ai.parser import parse_intent
+import budget_alerts
 from ai.llm import llm_enabled, build_financial_context, generate_llm_reply
 from ai.schemas import AIRequest, AIResponse, ParsedIntent, TimeRange, IntentType, QueryType
 from fastapi.middleware.cors import CORSMiddleware
@@ -577,6 +578,18 @@ def get_budget_statuses(
     return crud.get_all_budget_statuses(db, user.user_id)
 
 
+@app.get("/budgets/alerts")
+def get_budget_alerts(
+    db: Session = Depends(get_db),
+    current_user: dict = Depends(auth.get_current_user)
+):
+    """Dashboard alert banners and the overall line, worded exactly as the AI budget check words them"""
+    user = crud.get_user_by_id(db, current_user['user_id'])
+    if not user or user.deleted_at:
+        raise HTTPException(status_code=404, detail="User not found")
+    return budget_alerts.dashboard_alerts(budget_alerts.summarize_budgets(crud.get_all_budget_statuses(db, user.user_id)))
+
+
 @app.get("/budgets/{budget_id}", response_model=schemas.BudgetResponse)
 def get_budget(
     budget_id: int,
@@ -673,11 +686,14 @@ def ai_query(
         result.response += (f"\n\n(Demo accounts get {guest.GUEST_DAILY_AI_REPLIES} AI-written replies a day; "
                             "this answer comes from SpendSense's built-in calculator. Create an account for more.)")
     if wants_llm:
+        # Comparisons are answered from the SQL figures alone, so the model can't drift to other numbers
+        facts_only = parsed_intent.intent == IntentType.compare_months
         reply = generate_llm_reply(
             query=ai_request.query,
-            financial_context=build_financial_context(db, current_user['user_id']),
+            financial_context=None if facts_only else build_financial_context(db, current_user['user_id']),
             history=ai_request.context,
             computed={"response": result.response, "data": result.data},
+            facts_only=facts_only,
         )
         if reply:
             result.response = reply
