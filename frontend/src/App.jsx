@@ -414,16 +414,24 @@ function Navigation({ currentPage, setCurrentPage, onLogout, onDeleteAccount, us
             <span className="text-2xl font-bold bg-gradient-to-r from-indigo-600 to-purple-600 bg-clip-text text-transparent">SpendSense</span>
           </div>
 
-          <div className="hidden md:flex items-center space-x-1">
+          {/* Wide screens (1280 px and up): icons, each with its label as a tooltip and accessible name.
+              Eight labelled items don't fit next to the account controls, so below 1280 px the
+              menu button takes over. */}
+          <div className="hidden xl:flex items-center space-x-1">
             {navItems.map(({ id, label, icon: Icon }) => (
-              <button key={id} onClick={() => setCurrentPage(id)}
-                className={`flex items-center space-x-2 px-4 py-2 rounded-lg transition ${currentPage === id ? 'bg-indigo-100 text-indigo-700' : 'text-gray-600 hover:bg-gray-100'}`}>
-                <Icon className="w-5 h-5" /><span className="font-medium">{label}</span>
+              <button key={id} onClick={() => setCurrentPage(id)} aria-label={label} title={label}
+                aria-current={currentPage === id ? 'page' : undefined}
+                className={`group relative flex items-center p-2.5 rounded-lg transition focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500 ${currentPage === id ? 'bg-indigo-100 text-indigo-700' : 'text-gray-600 hover:bg-gray-100'}`}>
+                <Icon className="w-5 h-5" aria-hidden="true" />
+                <span aria-hidden="true"
+                  className="pointer-events-none absolute left-1/2 top-full mt-2 -translate-x-1/2 whitespace-nowrap rounded bg-gray-900 px-2 py-1 text-xs font-medium text-white opacity-0 transition group-hover:opacity-100 group-focus-visible:opacity-100">
+                  {label}
+                </span>
               </button>
             ))}
           </div>
 
-          <div className="hidden md:flex items-center space-x-3">
+          <div className="hidden xl:flex items-center space-x-3">
             <ViewSwitcher households={households} view={view} onSwitch={onSwitch} />
             <span className="text-sm text-gray-600">{user?.name || 'User'}</span>
             {onDeleteAccount && <button onClick={onDeleteAccount} className="text-xs text-gray-500 hover:text-red-600 underline">Delete account</button>}
@@ -432,13 +440,14 @@ function Navigation({ currentPage, setCurrentPage, onLogout, onDeleteAccount, us
             </button>
           </div>
 
-          <button onClick={() => setMobileMenuOpen(!mobileMenuOpen)} className="md:hidden p-2 rounded-lg hover:bg-gray-100">
-            {mobileMenuOpen ? <X className="w-6 h-6" /> : <Menu className="w-6 h-6" />}
+          <button onClick={() => setMobileMenuOpen(!mobileMenuOpen)} className="xl:hidden p-2 rounded-lg hover:bg-gray-100"
+            aria-label={mobileMenuOpen ? 'Close menu' : 'Open menu'} aria-expanded={mobileMenuOpen} aria-controls="mobile-menu">
+            {mobileMenuOpen ? <X className="w-6 h-6" aria-hidden="true" /> : <Menu className="w-6 h-6" aria-hidden="true" />}
           </button>
         </div>
 
         {mobileMenuOpen && (
-          <div className="md:hidden py-4 border-t">
+          <div id="mobile-menu" className="xl:hidden py-4 border-t">
             <div className="px-4 pb-3"><ViewSwitcher households={households} view={view} onSwitch={onSwitch} /></div>
             {navItems.map(({ id, label, icon: Icon }) => (
               <button key={id} onClick={() => { setCurrentPage(id); setMobileMenuOpen(false); }}
