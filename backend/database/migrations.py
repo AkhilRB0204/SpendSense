@@ -24,6 +24,7 @@ def run_migrations(engine: Engine) -> None:
     migrate_amounts_to_numeric(engine)
     migrate_user_guest_columns(engine)
     migrate_user_monthly_savings(engine)
+    migrate_household_columns(engine)
 
 
 def migrate_user_guest_columns(engine: Engine) -> None:
@@ -60,6 +61,37 @@ def migrate_user_monthly_savings(engine: Engine) -> None:
     with engine.begin() as conn:
         conn.execute(text("ALTER TABLE users ADD COLUMN monthly_savings NUMERIC(12, 2)"))
     logger.info("Added users.monthly_savings for savings goals")
+
+
+def migrate_household_columns(engine: Engine) -> None:
+    """Add household_id to expenses, budgets and categories, and expenses.edited_by_user_id.
+    Existing rows get NULL, i.e. they stay personal exactly as before. The household tables
+    are new, so create_all() makes them. Runs once; safe on every startup."""
+    insp = inspect(engine)
+    tables = set(insp.get_table_names())
+    wanted = {
+        "expenses": [("household_id", "INTEGER REFERENCES households(household_id)"),
+                     ("edited_by_user_id", "INTEGER REFERENCES users(user_id)")],
+        "budgets": [("household_id", "INTEGER REFERENCES households(household_id)")],
+        "categories": [("household_id", "INTEGER REFERENCES households(household_id)")],
+    }
+    added = []
+    with engine.begin() as conn:
+        for table, cols in wanted.items():
+            if table not in tables:
+                continue
+            have = {c["name"] for c in insp.get_columns(table)}
+            for name, ddl in cols:
+                if name not in have:
+                    conn.execute(text(f"ALTER TABLE {table} ADD COLUMN {name} {ddl}"))
+                    added.append(f"{table}.{name}")
+            if "household_id" in [n for n, _ in cols]:
+                conn.execute(text(f"CREATE INDEX IF NOT EXISTS ix_{table}_household_id ON {table} (household_id)"))
+        if "categories" in tables:
+            conn.execute(text("CREATE UNIQUE INDEX IF NOT EXISTS uq_categories_household_name "
+                              "ON categories (household_id, name)"))
+    if added:
+        logger.info("Added household columns: %s", ", ".join(added))
 
 
 # Largest value NUMERIC(12, 2) holds is 9,999,999,999.99. Anything at or above this rounds

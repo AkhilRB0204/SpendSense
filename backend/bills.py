@@ -17,6 +17,7 @@ from statistics import median
 from sqlalchemy.orm import Session
 
 from database import models
+from scope import personal_user
 
 FREQUENCIES = ("weekly", "monthly", "yearly")
 UPCOMING_DAYS = 30
@@ -59,7 +60,11 @@ def utc_today() -> date:
 
 # ---------------------------------------------------------------- queries (always per user)
 
-def user_bills(db: Session, user_id: int, active_only: bool = False):
+def user_bills(db: Session, user_id, active_only: bool = False):
+    """The user's bills. Bills are personal: in a household view (scope.View) there are none."""
+    user_id = personal_user(user_id)
+    if user_id is None:
+        return []
     q = db.query(models.RecurringBill).filter(models.RecurringBill.user_id == user_id)
     if active_only:
         q = q.filter(models.RecurringBill.is_active.is_(True))

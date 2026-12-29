@@ -2,6 +2,7 @@ from sqlalchemy.orm import Session
 from sqlalchemy import func
 from datetime import datetime, timedelta
 from database import models
+from scope import owns, as_view, personal_user, row_view
 import bills
 from auth import hash_password, verify_password
 from typing import Dict, List
@@ -73,7 +74,7 @@ DEFAULT_CATEGORIES = ['Food', 'Rent', 'Transportation', 'Utilities', 'Entertainm
 def get_category_by_name(db: Session, name: str, user_id: int):
     # Retrieve one of the user's categories by name (case-insensitive)
     return db.query(models.Category).filter(
-        models.Category.user_id == user_id,
+        owns(models.Category, user_id),
         func.lower(models.Category.name) == name.strip().lower()
     ).first()
 
@@ -85,16 +86,18 @@ def get_user_category(db: Session, category_id: int, user_id: int):
     # Retrieve a category only if it belongs to the user; endpoints use this so other users' IDs look missing
     return db.query(models.Category).filter(
         models.Category.category_id == category_id,
-        models.Category.user_id == user_id
+        owns(models.Category, user_id)
     ).first()
 
 def get_user_categories(db: Session, user_id: int):
-    return db.query(models.Category).filter(models.Category.user_id == user_id)\
+    return db.query(models.Category).filter(owns(models.Category, user_id))\
         .order_by(models.Category.name).all()
 
 def create_category(db: Session, name: str, user_id: int):
     # Create a new category owned by the user
-    db_category = models.Category(name=name, user_id=user_id)
+    v = as_view(user_id)  # household categories have household_id set and no owner user
+    db_category = models.Category(name=name, user_id=None if v.is_household else v.user_id,
+                                  household_id=v.household_id)
     db.add(db_category)
     db.commit()
     db.refresh(db_category)
@@ -105,7 +108,9 @@ def ensure_default_categories(db: Session, user_id: int):
     existing = {c.name.lower() for c in get_user_categories(db, user_id)}
     missing = [n for n in DEFAULT_CATEGORIES if n.lower() not in existing]
     for name in missing:
-        db.add(models.Category(name=name, user_id=user_id))
+        v = as_view(user_id)
+        db.add(models.Category(name=name, user_id=None if v.is_household else v.user_id,
+                               household_id=v.household_id))
     if missing:
         db.commit()
 
@@ -113,8 +118,10 @@ def ensure_default_categories(db: Session, user_id: int):
 
 def create_expense(db: Session, user_id: int, category_id: int, amount: float, description: str, expense_date: datetime = None):
     # Create a new expense linked to a user and category
+    v = as_view(user_id)  # in a household view, user_id records who added it
     db_expense = models.Expense(
-        user_id=user_id,
+        user_id=v.user_id,
+        household_id=v.household_id,
         category_id=category_id,
         amount=amount,
         description=description,
@@ -195,7 +202,7 @@ def get_monthly_expense_summary(db: Session, user_id: int, month: int, year: int
     # Calculate total spent by user in the month 
     total_expense = (
         db.query(func.sum(models.Expense.amount))
-        .filter(models.Expense.user_id == user_id)
+        .filter(owns(models.Expense, user_id))
         .filter(models.Expense.deleted_at.is_(None))
         .filter(models.Expense.expense_date >= start_date)
         .filter(models.Expense.expense_date < end_date)
@@ -212,7 +219,7 @@ def get_monthly_expense_summary(db: Session, user_id: int, month: int, year: int
             func.sum(models.Expense.amount)
         )
         .join(models.Expense, models.Expense.category_id == models.Category.category_id)
-        .filter(models.Expense.user_id == user_id)
+        .filter(owns(models.Expense, user_id))
         .filter(models.Expense.deleted_at.is_(None))
         .filter(models.Expense.expense_date >= start_date)
         .filter(models.Expense.expense_date < end_date)
@@ -244,8 +251,10 @@ def create_budget(db: Session, user_id: int, category_id: int = None, amount: fl
     if not start_date:
         # Start at the beginning of the current period, so earlier spending this period counts
         start_date, _ = period_bounds(period, datetime.utcnow())
+    v = as_view(user_id)
     db_budget = models.Budget(
-        user_id=user_id,
+        user_id=v.user_id,
+        household_id=v.household_id,
         category_id=category_id,
         amount=amount,
         period=period,
@@ -269,7 +278,7 @@ def get_budget_by_id(db: Session, budget_id: int):
 def get_user_budgets(db: Session, user_id: int, active_only: bool = True):
     """Get all budgets for a user"""
     query = db.query(models.Budget).filter(
-        models.Budget.user_id == user_id,
+        owns(models.Budget, user_id),
         models.Budget.deleted_at.is_(None)
     )
     if active_only:
@@ -279,7 +288,7 @@ def get_user_budgets(db: Session, user_id: int, active_only: bool = True):
 def get_budget_by_category(db: Session, user_id: int, category_id: int = None):
     """Get budget for a specific category (or overall budget if category_id is None)"""
     return db.query(models.Budget).filter(
-        models.Budget.user_id == user_id,
+        owns(models.Budget, user_id),
         models.Budget.category_id == category_id,
         models.Budget.is_active == 1,
         models.Budget.deleted_at.is_(None)
@@ -367,7 +376,7 @@ def get_budget_status(db: Session, budget_id: int):
     
     # Calculate total spent in current period
     query = db.query(func.sum(models.Expense.amount)).filter(
-        models.Expense.user_id == budget.user_id,
+        owns(models.Expense, row_view(budget)),
         models.Expense.deleted_at.is_(None),
         models.Expense.expense_date >= start_date,
         models.Expense.expense_date < end_date
@@ -381,7 +390,7 @@ def get_budget_status(db: Session, budget_id: int):
 
     # Known charges still to come this period: unpaid occurrences of the user's active bills
     # (this category's bills for a category budget, all bills for an overall budget)
-    upcoming_bills = bills.bills_due_between(db, budget.user_id, start_date.date(), end_date.date(),
+    upcoming_bills = bills.bills_due_between(db, row_view(budget), start_date.date(), end_date.date(),
                                              category_id=budget.category_id)
     projected_amount = spent_amount + upcoming_bills
 

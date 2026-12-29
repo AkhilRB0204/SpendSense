@@ -1,6 +1,6 @@
 from sqlalchemy import Boolean, Column, Date, Integer, String, Float, Numeric, ForeignKey, DateTime, Index, UniqueConstraint
 from sqlalchemy.orm import relationship, declarative_base
-from sqlalchemy.sql import false
+from sqlalchemy.sql import false, text
 from datetime import datetime
 
 Base = declarative_base()
@@ -35,18 +35,21 @@ class User(Base):
     budgets = relationship("Budget", back_populates="user")
 
     # Relationship with expenses
-    expenses = relationship("Expense", back_populates="user")
+    expenses = relationship("Expense", back_populates="user", foreign_keys="Expense.user_id")
 
 
 class Category(Base):
     __tablename__ = "categories"
     # Each user has their own categories; two users can both have "Food"
-    __table_args__ = (UniqueConstraint("user_id", "name", name="uq_categories_user_name"),)
+    __table_args__ = (UniqueConstraint("user_id", "name", name="uq_categories_user_name"),
+                      Index("uq_categories_household_name", "household_id", "name", unique=True))
 
     category_id = Column(Integer, primary_key=True, index=True)
     name = Column(String, nullable=False)  # Category name
     # Owner. NULL only for legacy categories no user's data referenced; those are hidden from everyone
     user_id = Column(Integer, ForeignKey("users.user_id"), nullable=True, index=True)
+    # Set for a household's categories (user_id is then NULL); NULL for personal ones
+    household_id = Column(Integer, ForeignKey("households.household_id"), nullable=True, index=True)
     budgets = relationship("Budget", back_populates="category")
 
     # Relationship with expenses
@@ -81,9 +84,13 @@ class Expense(Base):
     created_at = Column(DateTime, default=datetime.utcnow)
     updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
     deleted_at = Column(DateTime, nullable=True)
+    # NULL = personal. Set = shared with that household; user_id is then the member who added it
+    # (kept after they leave, so it stays attributed to them).
+    household_id = Column(Integer, ForeignKey("households.household_id"), nullable=True, index=True)
+    edited_by_user_id = Column(Integer, ForeignKey("users.user_id"), nullable=True)  # last editor
 
     # Relationships
-    user = relationship("User", back_populates="expenses")
+    user = relationship("User", back_populates="expenses", foreign_keys=[user_id])
     category = relationship("Category", back_populates="expenses")
 
 class Budget(Base):
@@ -117,6 +124,7 @@ class Budget(Base):
     created_at = Column(DateTime, default=datetime.utcnow)
     updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
     deleted_at = Column(DateTime, nullable=True)
+    household_id = Column(Integer, ForeignKey("households.household_id"), nullable=True, index=True)  # NULL = personal
 
     # Relationships
     user = relationship("User", back_populates="budgets")
@@ -174,3 +182,60 @@ class GoalContribution(Base):
     note = Column(String(255), nullable=True)
     created_at = Column(DateTime, default=datetime.utcnow)
     updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
+
+
+HOUSEHOLD_ROLES = ("owner", "editor", "viewer")
+
+
+class Household(Base):
+    """A shared budget for roommates or couples. Its expenses, budgets and categories carry its
+    household_id; members' personal data never does. Access is checked per request in
+    households.py from the token's user and their active membership."""
+    __tablename__ = "households"
+
+    household_id = Column(Integer, primary_key=True, index=True)
+    name = Column(String(100), nullable=False)
+    created_by = Column(Integer, ForeignKey("users.user_id"), nullable=False)
+    created_at = Column(DateTime, default=datetime.utcnow)
+    updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
+    deleted_at = Column(DateTime, nullable=True)
+
+
+class HouseholdMember(Base):
+    """A membership. Removal and leaving set removed_at (the row stays for history); access needs
+    removed_at IS NULL, checked on every request, so it ends immediately."""
+    __tablename__ = "household_members"
+    __table_args__ = (
+        # At most one active membership per user per household
+        Index("uq_household_members_active", "household_id", "user_id", unique=True,
+              sqlite_where=text("removed_at IS NULL"), postgresql_where=text("removed_at IS NULL")),
+        # Exactly one owner: the database refuses a second active owner
+        Index("uq_household_members_one_owner", "household_id", unique=True,
+              sqlite_where=text("role = 'owner' AND removed_at IS NULL"),
+              postgresql_where=text("role = 'owner' AND removed_at IS NULL")),
+    )
+
+    member_id = Column(Integer, primary_key=True, index=True)
+    household_id = Column(Integer, ForeignKey("households.household_id"), nullable=False, index=True)
+    user_id = Column(Integer, ForeignKey("users.user_id"), nullable=False, index=True)
+    role = Column(String(10), nullable=False)  # owner | editor | viewer
+    joined_at = Column(DateTime, default=datetime.utcnow)
+    removed_at = Column(DateTime, nullable=True)
+
+    user = relationship("User")
+
+
+class HouseholdInvite(Base):
+    """A one-time invite. Only the SHA-256 of the code is stored; the code is shown once."""
+    __tablename__ = "household_invites"
+
+    invite_id = Column(Integer, primary_key=True, index=True)
+    household_id = Column(Integer, ForeignKey("households.household_id"), nullable=False, index=True)
+    role = Column(String(10), nullable=False)  # editor | viewer, never owner
+    code_hash = Column(String(64), nullable=False, unique=True, index=True)
+    created_by = Column(Integer, ForeignKey("users.user_id"), nullable=False)
+    created_at = Column(DateTime, default=datetime.utcnow)
+    expires_at = Column(DateTime, nullable=False)
+    used_at = Column(DateTime, nullable=True)
+    used_by = Column(Integer, ForeignKey("users.user_id"), nullable=True)
+    revoked_at = Column(DateTime, nullable=True)
