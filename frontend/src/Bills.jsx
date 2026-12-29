@@ -6,7 +6,7 @@ import {
   listBills, upcomingBills, billSuggestions, listCategories,
   createBill, updateBill, deleteBill, payBill,
 } from './services/billsApi';
-import { formatCurrency } from './utils/format';
+import { formatCurrency, pluralize } from './utils/format';
 
 const MAX_AMOUNT = 1000000; // same limit as expenses (paying a bill creates one)
 const FREQ_LABEL = { weekly: 'Weekly', monthly: 'Monthly', yearly: 'Yearly' };
@@ -106,7 +106,7 @@ export default function Bills() {
       {/* Upcoming */}
       <section className="bg-white rounded-xl shadow p-6">
         <div className="flex items-baseline justify-between mb-4">
-          <h2 className="text-lg font-semibold">Due in the next {upcoming.days} days</h2>
+          <h2 className="text-lg font-semibold">Due in the next {pluralize(upcoming.days, 'day')}</h2>
           <span className="text-lg font-bold text-gray-900">{formatCurrency(upcoming.total)}</span>
         </div>
         {upcoming.bills.length === 0 ? <p className="text-sm text-gray-500">Nothing due.</p> : (

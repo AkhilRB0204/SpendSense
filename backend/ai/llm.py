@@ -34,6 +34,10 @@ Style: conversational, direct, and specific. Lead with the answer, cite real fig
 
 If the user wants to log an expense, tell them to phrase it like "I spent $45 on groceries" so the app can add it."""
 
+# Comparisons and "where should I cut back": the app has already computed every figure in SQL, so the
+# model sees only that calculation (no wider snapshot) and may only phrase it.
+FACTS_ONLY_PROMPT = """The <app_calculation> below holds every figure you may use for this answer: the month totals (for the named category, if any), the categories with the largest month-over-month increases, and any budgets over or near their limit. Phrase the comparison, then, if the user asked where to cut back, give brief advice based only on those categories and budgets. Do not mention any category, amount, month or budget that isn't in the calculation, and don't do new arithmetic beyond what it shows. If it says a category doesn't exist, say so and list the user's categories."""
+
 _client: Optional[anthropic.Anthropic] = None
 
 
@@ -169,17 +173,19 @@ def _history_to_messages(context: Optional[List[str]]) -> List[Dict[str, str]]:
 
 def generate_llm_reply(
     query: str,
-    financial_context: str,
+    financial_context: Optional[str],
     history: Optional[List[str]] = None,
     computed: Optional[Dict[str, Any]] = None,
+    facts_only: bool = False,
 ) -> Optional[str]:
-    """Ask Claude to answer the user's question. Returns None if the call fails."""
-    prompt = f"<spending_data>\n{financial_context}\n</spending_data>\n\n"
+    """Ask Claude to answer the user's question. Returns None if the call fails.
+    facts_only: answer from `computed` alone (no spending snapshot, no chat history)."""
+    prompt = "" if facts_only else f"<spending_data>\n{financial_context}\n</spending_data>\n\n"
     if computed:
         prompt += f"<app_calculation>\n{json.dumps(computed, default=str)}\n</app_calculation>\n\n"
     prompt += f"<question>\n{query}\n</question>"
 
-    messages = _history_to_messages(history)
+    messages = [] if facts_only else _history_to_messages(history)
     if messages and messages[-1]["role"] == "user":
         messages.pop()  # unanswered turn (e.g. this same query echoed in the history)
     messages.append({"role": "user", "content": prompt})
@@ -188,7 +194,7 @@ def generate_llm_reply(
         response = _get_client().messages.create(
             model=MODEL,
             max_tokens=1500,
-            system=SYSTEM_PROMPT,
+            system=SYSTEM_PROMPT + ("\n\n" + FACTS_ONLY_PROMPT if facts_only else ""),
             messages=messages,
             output_config={"effort": "low"},
         )
